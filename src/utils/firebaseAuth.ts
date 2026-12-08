@@ -75,7 +75,7 @@ export function translateFirebaseAuthError(err: any): string {
     return 'Bạn đã đóng cửa sổ đăng nhập Google.';
   }
   if (code === 'auth/popup-blocked') {
-    return 'Trình duyệt đã chặn cửa sổ pop-up. Đang chuyển sang đăng nhập cùng trang...';
+    return 'Trình duyệt đang chặn cửa sổ đăng nhập Google (Pop-up). Hãy bấm biểu tượng "Chặn pop-up" trên thanh địa chỉ để cho phép, hoặc đăng nhập bằng Email + Mật khẩu ở trên.';
   }
   if (code === 'auth/unauthorized-domain') {
     return 'Tên miền web chưa được cấp phép trong Firebase Console (Authentication -> Settings -> Authorized domains).';
@@ -193,16 +193,8 @@ export async function loginWithGoogleFirebase(): Promise<AppUserProfile | null> 
   const { auth } = getFirebaseInstances();
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  try {
-    const cred = await signInWithPopup(auth, provider);
-    return await resolveAuthorizedUser(cred.user);
-  } catch (err: any) {
-    if (err?.code === 'auth/popup-blocked' || err?.code === 'auth/operation-not-supported-in-this-environment') {
-      await signInWithRedirect(auth, provider);
-      return null;
-    }
-    throw err;
-  }
+  const cred = await signInWithPopup(auth, provider);
+  return await resolveAuthorizedUser(cred.user);
 }
 
 export async function logoutFirebase(): Promise<void> {
