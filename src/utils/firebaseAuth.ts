@@ -9,6 +9,8 @@ import {
   EmailAuthProvider,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   sendPasswordResetEmail,
   User as FirebaseUser
 } from 'firebase/auth';
@@ -71,6 +73,12 @@ export function translateFirebaseAuthError(err: any): string {
   }
   if (code === 'auth/popup-closed-by-user') {
     return 'Bạn đã đóng cửa sổ đăng nhập Google.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Trình duyệt đã chặn cửa sổ pop-up. Đang chuyển sang đăng nhập cùng trang...';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'Tên miền web chưa được cấp phép trong Firebase Console (Authentication -> Settings -> Authorized domains).';
   }
   if (code === 'auth/network-request-failed') {
     return 'Lỗi kết nối mạng. Vui lòng kiểm tra Internet và thử lại.';
@@ -140,14 +148,11 @@ export async function loginWithFirebase(usernameOrEmail: string, password: strin
   return profile;
 }
 
-export async function loginWithGoogleFirebase(): Promise<AppUserProfile> {
+async function resolveAuthorizedUser(fbUser: FirebaseUser): Promise<AppUserProfile> {
   const { auth, db } = getFirebaseInstances();
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(auth, provider);
-  const userEmail = (cred.user.email || '').toLowerCase();
+  const userEmail = (fbUser.email || '').toLowerCase();
 
-  let profile = await fetchUserProfile(cred.user.uid, userEmail);
+  let profile = await fetchUserProfile(fbUser.uid, userEmail);
   if (!profile && userEmail) {
     // Check if Admin pre-registered this Gmail in caos_users by email
     const all = await getDocs(collection(db, 'caos_users'));
@@ -162,14 +167,14 @@ export async function loginWithGoogleFirebase(): Promise<AppUserProfile> {
       const migrated = {
         username: matchedDoc.username || userEmail,
         email: userEmail,
-        fullName: matchedDoc.fullName || cred.user.displayName || 'Thành viên',
+        fullName: matchedDoc.fullName || fbUser.displayName || 'Thành viên',
         role: matchedDoc.role === 'admin' ? 'admin' : 'staff',
-        avatar: matchedDoc.avatar || cred.user.photoURL || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=faces',
+        avatar: matchedDoc.avatar || fbUser.photoURL || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=faces',
         active: matchedDoc.active !== false,
         createdAt: matchedDoc.createdAt || new Date().toISOString()
       };
-      await setDoc(doc(db, 'caos_users', cred.user.uid), migrated, { merge: true });
-      profile = { id: cred.user.uid, ...migrated };
+      await setDoc(doc(db, 'caos_users', fbUser.uid), migrated, { merge: true });
+      profile = { id: fbUser.uid, ...migrated };
     }
   }
 
@@ -184,31 +189,46 @@ export async function loginWithGoogleFirebase(): Promise<AppUserProfile> {
   return profile;
 }
 
+export async function loginWithGoogleFirebase(): Promise<AppUserProfile | null> {
+  const { auth } = getFirebaseInstances();
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    const cred = await signInWithPopup(auth, provider);
+    return await resolveAuthorizedUser(cred.user);
+  } catch (err: any) {
+    if (err?.code === 'auth/popup-blocked' || err?.code === 'auth/operation-not-supported-in-this-environment') {
+      await signInWithRedirect(auth, provider);
+      return null;
+    }
+    throw err;
+  }
+}
+
 export async function logoutFirebase(): Promise<void> {
   const { auth } = getFirebaseInstances();
   await signOut(auth);
 }
 
 export function subscribeFirebaseAuth(
-  onUser: (profile: AppUserProfile | null, fbUser: FirebaseUser | null) => void
+  onUser: (profile: AppUserProfile | null, fbUser: FirebaseUser | null, authError?: string) => void
 ): () => void {
   const { auth } = getFirebaseInstances();
+  getRedirectResult(auth).catch((err) => {
+    console.warn('Redirect sign-in warning:', err);
+  });
+
   return onAuthStateChanged(auth, async (fbUser) => {
     if (!fbUser) {
       onUser(null, null);
       return;
     }
     try {
-      const profile = await fetchUserProfile(fbUser.uid, fbUser.email);
-      if (!profile || profile.active === false) {
-        await signOut(auth);
-        onUser(null, null);
-        return;
-      }
+      const profile = await resolveAuthorizedUser(fbUser);
       onUser(profile, fbUser);
-    } catch (e) {
+    } catch (e: any) {
       console.warn('Error loading auth profile:', e);
-      onUser(null, fbUser);
+      onUser(null, null, translateFirebaseAuthError(e));
     }
   });
 }

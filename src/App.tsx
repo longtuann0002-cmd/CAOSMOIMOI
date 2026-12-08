@@ -758,10 +758,13 @@ export default function App() {
     } catch (_) {}
 
     let isMounted = true;
-    const unsubscribe = subscribeFirebaseAuth((profile) => {
+    const unsubscribe = subscribeFirebaseAuth((profile, _fbUser, authErr) => {
       if (!isMounted) return;
       setCurrentUser(profile);
       setAuthInitializing(false);
+      if (authErr) {
+        setLoginError(authErr);
+      }
       if (!profile) {
         getAdminBootstrapStatus()
           .then((res) => {
@@ -2329,9 +2332,11 @@ export default function App() {
     setAuthLoading(true);
     try {
       const profile = await loginWithGoogleFirebase();
-      setCurrentUser(profile);
-      setFailedLoginAttempts(0);
-      setLoginLockedUntil(0);
+      if (profile) {
+        setCurrentUser(profile);
+        setFailedLoginAttempts(0);
+        setLoginLockedUntil(0);
+      }
     } catch (err: any) {
       setLoginError(translateFirebaseAuthError(err));
     } finally {
