@@ -10,19 +10,21 @@ function base64url(str) {
   return Buffer.from(str).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
 }
 
-let cachedToken = null;
-let tokenExpiresAt = 0;
+let cachedTokens = {};
 
-export async function getGoogleAccessToken() {
+export async function getGoogleAccessToken(
+  scope = 'https://www.googleapis.com/auth/firebase.messaging https://www.googleapis.com/auth/datastore'
+) {
   const now = Math.floor(Date.now() / 1000);
-  if (cachedToken && now < tokenExpiresAt - 60) {
-    return cachedToken;
+  const cached = cachedTokens[scope];
+  if (cached && now < cached.expiresAt - 60) {
+    return cached.token;
   }
 
   const header = base64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
   const payload = base64url(JSON.stringify({
     iss: SERVICE_ACCOUNT.client_email,
-    scope: 'https://www.googleapis.com/auth/firebase.messaging https://www.googleapis.com/auth/datastore',
+    scope,
     aud: 'https://oauth2.googleapis.com/token',
     exp: now + 3600,
     iat: now
@@ -41,9 +43,11 @@ export async function getGoogleAccessToken() {
 
   const data = await res.json();
   if (data.access_token) {
-    cachedToken = data.access_token;
-    tokenExpiresAt = now + (data.expires_in || 3600);
-    return cachedToken;
+    cachedTokens[scope] = {
+      token: data.access_token,
+      expiresAt: now + (data.expires_in || 3600)
+    };
+    return data.access_token;
   }
   throw new Error('Failed to obtain Google access token: ' + JSON.stringify(data));
 }

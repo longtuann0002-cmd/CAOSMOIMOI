@@ -1,0 +1,50 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/caos_users/$(request.auth.uid));
+    }
+
+    function isActiveMember() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/caos_users/$(request.auth.uid))
+        && userDoc().data.active != false;
+    }
+
+    function isAdmin() {
+      return isActiveMember() && userDoc().data.role == 'admin';
+    }
+
+    // Hồ sơ & phân quyền tài khoản nhân viên
+    match /caos_users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, delete: if isAdmin();
+      // Nhân viên chỉ được tự cập nhật họ tên và ảnh đại diện, tuyệt đối không được tự nâng quyền role
+      allow update: if isAdmin() || (
+        isActiveMember()
+        && request.auth.uid == uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.active == resource.data.active
+      );
+    }
+
+    // Dữ liệu vận hành tiệm (hợp đồng, thiết bị, khách hàng, khoản chi)
+    match /caos_cloud_data/{docId} {
+      allow read, write: if isActiveMember();
+    }
+
+    // Thông báo đồng bộ giữa các thiết bị
+    match /caos_cloud_alerts/{docId} {
+      allow read, write: if isActiveMember();
+    }
+
+    // Chặn toàn bộ các collection khác nếu không được khai báo
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

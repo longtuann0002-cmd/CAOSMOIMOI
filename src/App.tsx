@@ -17,6 +17,20 @@ import { broadcastToAllDevices, listenToCrossDeviceAlerts, initFirebaseMessaging
 import { matchContract, matchCamera, matchCustomer } from './utils/searchUtils';
 import { compressImageFile } from './utils/imageUtils';
 import { deduplicateContracts, generateNextContractCode, mergeContracts, addDeletedContractIds, removeDeletedContractIds, getDeletedContractIds, isMockContract, KNOWN_MOCK_CONTRACT_IDS } from './utils/contractUtils';
+import {
+  AppUserProfile,
+  loginWithFirebase,
+  loginWithGoogleFirebase,
+  logoutFirebase,
+  subscribeFirebaseAuth,
+  changeOwnPasswordFirebase,
+  updateOwnProfileInFirestore,
+  fetchAllUsersFromFirestore,
+  sendPasswordResetForEmail,
+  getAdminBootstrapStatus,
+  callAdminUsersApi,
+  translateFirebaseAuthError
+} from './utils/firebaseAuth';
 
 /**
  * Hợp nhất thông minh danh sách cameras: local luôn thắng, cloud chỉ bổ sung thiết bị chưa có.
@@ -89,11 +103,6 @@ import {
   Plus,
   Cloud
 } from 'lucide-react';
-
-const DEFAULT_USERS = [
-  { id: '1', username: 'admin', password: '12345', fullName: 'Quản trị viên', role: 'admin', avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop&crop=faces' },
-  { id: '2', username: 'nhanvien', password: '123', fullName: 'Kỹ thuật viên', role: 'staff', avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=faces' }
-];
 
 const PRESET_AVATARS = [
   'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&h=120&fit=crop&crop=faces',
@@ -170,27 +179,14 @@ class TabErrorBoundary extends Component<TabErrorBoundaryProps, TabErrorBoundary
 }
 
 export default function App() {
-  // Authentication & Users State
-  const [registeredUsers, setRegisteredUsers] = useState(() => {
-    const loaded = loadStoredData('registeredUsers', DEFAULT_USERS);
-    // Ensure admin user exists with 'admin' role and has password '12345' or handles both
-    const hasAdmin = loaded.some((u: any) => u.username.toLowerCase() === 'admin');
-    if (!hasAdmin) {
-      return [
-        { id: '1', username: 'admin', password: '12345', fullName: 'Quản trị viên', role: 'admin', avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop&crop=faces' },
-        ...loaded
-      ];
-    } else {
-      return loaded.map((u: any) => 
-        u.username.toLowerCase() === 'admin' 
-          ? { ...u, role: 'admin', password: u.password === 'password' ? '12345' : u.password } 
-          : u
-      );
-    }
-  });
-  const [currentUser, setCurrentUser] = useState(() =>
-    loadStoredData('currentUser', null)
-  );
+  // Authentication & Users State (Powered by Firebase Auth + Firestore)
+  const [registeredUsers, setRegisteredUsers] = useState<AppUserProfile[]>([]);
+  const [currentUser, setCurrentUser] = useState<AppUserProfile | null>(null);
+  const [authInitializing, setAuthInitializing] = useState(true);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [needsAdminSetup, setNeedsAdminSetup] = useState(false);
+  const [failedLoginAttempts, setFailedLoginAttempts] = useState(0);
+  const [loginLockedUntil, setLoginLockedUntil] = useState(0);
 
   // Authentication Input States
   const [usernameInput, setUsernameInput] = useState('');
@@ -198,14 +194,12 @@ export default function App() {
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
 
-  // Register Input States
-  const [isRegisterMode, setIsRegisterMode] = useState(false);
-  const [regUsername, setRegUsername] = useState('');
-  const [regPassword, setRegPassword] = useState('');
-  const [regFullName, setRegFullName] = useState('');
-  const [regRole, setRegRole] = useState<'admin' | 'staff'>('staff');
-  const [registerError, setRegisterError] = useState('');
-  const [registerSuccess, setRegisterSuccess] = useState('');
+  // First-time Admin Bootstrap States (Only active if no admin exists in Firebase)
+  const [bootstrapFullName, setBootstrapFullName] = useState('Quản trị viên');
+  const [bootstrapUsername, setBootstrapUsername] = useState('admin');
+  const [bootstrapPassword, setBootstrapPassword] = useState('');
+  const [bootstrapConfirm, setBootstrapConfirm] = useState('');
+  const [bootstrapError, setBootstrapError] = useState('');
 
   // Dropdown / Modal Controls for Profile & Account Administration
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
@@ -756,19 +750,43 @@ export default function App() {
     }
   }, [loaded, customers]);
 
-  // Sync registered user accounts and current session to local storage & Supabase
+  // Subscribe to Firebase Authentication session & clean legacy plaintext auth cache
   useEffect(() => {
-    if (!loaded) return;
-    saveStoredData('registeredUsers', registeredUsers);
-    if (isSupabaseConfigured) {
-      syncToSupabase('registeredUsers', registeredUsers);
-    }
-  }, [loaded, registeredUsers]);
+    try {
+      localStorage.removeItem('registeredUsers');
+      localStorage.removeItem('currentUser');
+    } catch (_) {}
 
+    let isMounted = true;
+    const unsubscribe = subscribeFirebaseAuth((profile) => {
+      if (!isMounted) return;
+      setCurrentUser(profile);
+      setAuthInitializing(false);
+      if (!profile) {
+        getAdminBootstrapStatus()
+          .then((res) => {
+            if (isMounted) setNeedsAdminSetup(!res.hasAdmin);
+          })
+          .catch(() => {});
+      } else {
+        setNeedsAdminSetup(false);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      unsubscribe();
+    };
+  }, []);
+
+  // Load user list from Firestore whenever Admin opens Manage Users modal
   useEffect(() => {
-    if (!loaded || !currentUser) return;
-    saveStoredData('currentUser', currentUser);
-  }, [loaded, currentUser]);
+    if (showManageUsersModal && currentUser?.role === 'admin') {
+      fetchAllUsersFromFirestore()
+        .then(setRegisteredUsers)
+        .catch((err) => console.warn('Could not load users:', err));
+    }
+  }, [showManageUsersModal, currentUser?.role]);
 
   // Auto-sync: Ensure every existing contract's customer is present in Customer Management
   // Also removes auto-created customers whose phone/id no longer appears in any contract
@@ -935,20 +953,6 @@ export default function App() {
       document.title = `${logoText} - ${logoSubtitle || 'Cho Thuê Máy Ảnh'}`;
     }
   }, [logoText, logoSubtitle]);
-
-  useEffect(() => {
-    if (!loaded) return;
-    saveStoredData('registeredUsers', registeredUsers);
-    syncDataToFirestore('registered_users_store', registeredUsers);
-    if (isSupabaseConfigured) {
-      syncToSupabase('registeredUsers', registeredUsers);
-    }
-  }, [loaded, registeredUsers]);
-
-  useEffect(() => {
-    if (!loaded) return;
-    saveStoredData('currentUser', currentUser);
-  }, [loaded, currentUser]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -1208,24 +1212,7 @@ export default function App() {
           if (cloudBrand.accountSectionTitle !== undefined) { setAccountSectionTitle(cloudBrand.accountSectionTitle); saveStoredData('accountSectionTitle', cloudBrand.accountSectionTitle); }
         }
 
-        // Fetch Registered User Accounts from Cloud
-        if (!cloudUsers) {
-          cloudUsers = await fetchDataFromFirestore('registered_users_store').catch(() => null);
-        }
-        if (cloudUsers && Array.isArray(cloudUsers) && cloudUsers.length > 0) {
-          setRegisteredUsers(cloudUsers);
-          saveStoredData('registeredUsers', cloudUsers);
-
-          // Update active session currentUser if info changed in cloud
-          const savedCurrent = loadStoredData('currentUser', null);
-          if (savedCurrent) {
-            const matched = cloudUsers.find((u: any) => u.id === savedCurrent.id || u.username.toLowerCase() === savedCurrent.username.toLowerCase());
-            if (matched) {
-              setCurrentUser(matched);
-              saveStoredData('currentUser', matched);
-            }
-          }
-        }
+        // User accounts are now managed exclusively via Firebase Auth & caos_users Firestore collection
       } catch (err) {
         console.error('[Cloud Init] Error during initial data load, keeping safe local:', err);
         setCameras(localCameras);
@@ -2264,130 +2251,116 @@ export default function App() {
     setExpenses(prev => prev.filter(e => e.id !== id));
   };
 
-  // Operations: AUTHENTICATION
-  const handleRegister = (e: React.FormEvent) => {
+  // Operations: AUTHENTICATION (Firebase Auth + Firestore Role-Based Access)
+  const handleBootstrapAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setRegisterError('');
-    setRegisterSuccess('');
-
-    const username = regUsername.trim().toLowerCase();
-    const fullName = regFullName.trim();
-    const password = regPassword;
-
-    if (!username || !fullName || !password) {
-      setRegisterError('Vui lòng điền đầy đủ các trường thông tin!');
+    setBootstrapError('');
+    const fullName = bootstrapFullName.trim();
+    const username = bootstrapUsername.trim().toLowerCase();
+    if (!fullName || !username) {
+      setBootstrapError('Vui lòng nhập đầy đủ Họ tên và Tên đăng nhập!');
+      return;
+    }
+    if (bootstrapPassword.length < 6) {
+      setBootstrapError('Mật khẩu Quản trị viên phải có ít nhất 6 ký tự!');
+      return;
+    }
+    if (bootstrapPassword !== bootstrapConfirm) {
+      setBootstrapError('Xác nhận mật khẩu không trùng khớp!');
       return;
     }
 
-    if (password.length < 3) {
-      setRegisterError('Mật khẩu đăng ký phải từ 3 ký tự trở lên!');
-      return;
+    setAuthLoading(true);
+    try {
+      await callAdminUsersApi('bootstrap-admin', {
+        fullName,
+        username,
+        password: bootstrapPassword
+      });
+      const profile = await loginWithFirebase(username, bootstrapPassword);
+      setCurrentUser(profile);
+      setNeedsAdminSetup(false);
+      setBootstrapPassword('');
+      setBootstrapConfirm('');
+      addToast('Đã thiết lập tài khoản Quản trị viên bảo mật thành công!', 'success');
+    } catch (err: any) {
+      setBootstrapError(translateFirebaseAuthError(err));
+    } finally {
+      setAuthLoading(false);
     }
-
-    const userExists = registeredUsers.some(
-      u => u.username.toLowerCase() === username
-    );
-
-    if (userExists) {
-      setRegisterError('Tên tài khoản (username) này đã tồn tại!');
-      return;
-    }
-
-    const newUser = {
-      id: `user-${Date.now()}`,
-      username,
-      password,
-      fullName,
-      role: regRole,
-      avatar: regRole === 'admin' 
-        ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop&crop=faces' 
-        : 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=faces'
-    };
-
-    const updatedUsers = [...registeredUsers, newUser];
-    setRegisteredUsers(updatedUsers);
-    saveStoredData('registeredUsers', updatedUsers);
-
-    setRegisterSuccess('Đăng ký tài khoản thành công! Tự động chuyển về đăng nhập...');
-    
-    // Auto-fill login credentials for exceptional ease of use
-    setUsernameInput(username);
-    setPasswordInput(password);
-
-    setRegUsername('');
-    setRegPassword('');
-    setRegFullName('');
-    setRegRole('staff');
-
-    setTimeout(() => {
-      setIsRegisterMode(false);
-      setRegisterError('');
-      setRegisterSuccess('');
-    }, 2000);
   };
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
-    const username = usernameInput.trim().toLowerCase();
-    const foundUser = registeredUsers.find(
-      (u: any) => u.username.toLowerCase() === username && (u.password === passwordInput || (username === 'admin' && (passwordInput === '12345' || passwordInput === 'password')))
-    );
-    if (foundUser) {
-      // Force admin role for username 'admin'
-      const activeUser = username === 'admin' ? { ...foundUser, role: 'admin' } : foundUser;
-      setCurrentUser(activeUser);
+
+    const now = Date.now();
+    if (loginLockedUntil > now) {
+      const waitSec = Math.ceil((loginLockedUntil - now) / 1000);
+      setLoginError(`Bạn đã nhập sai quá 5 lần. Vui lòng đợi ${waitSec} giây rồi thử lại.`);
+      return;
+    }
+
+    setAuthLoading(true);
+    try {
+      const profile = await loginWithFirebase(usernameInput, passwordInput);
+      setCurrentUser(profile);
       setLoginError('');
       setUsernameInput('');
       setPasswordInput('');
-    } else {
-      setLoginError('Tài khoản hoặc mật khẩu không chính xác!');
+      setFailedLoginAttempts(0);
+      setLoginLockedUntil(0);
+    } catch (err: any) {
+      const nextAttempts = failedLoginAttempts + 1;
+      setFailedLoginAttempts(nextAttempts);
+      if (nextAttempts >= 5) {
+        setLoginLockedUntil(Date.now() + 60 * 1000);
+        setLoginError('Nhập sai 5 lần liên tiếp! Tạm khóa đăng nhập 60 giây để bảo vệ tài khoản.');
+      } else {
+        setLoginError(translateFirebaseAuthError(err));
+      }
+    } finally {
+      setAuthLoading(false);
     }
   };
 
-  const handleAutofill = (user: string, pass: string) => {
-    setUsernameInput(user);
-    setPasswordInput(pass);
+  const handleGoogleLogin = async () => {
     setLoginError('');
+    setAuthLoading(true);
+    try {
+      const profile = await loginWithGoogleFirebase();
+      setCurrentUser(profile);
+      setFailedLoginAttempts(0);
+      setLoginLockedUntil(0);
+    } catch (err: any) {
+      setLoginError(translateFirebaseAuthError(err));
+    } finally {
+      setAuthLoading(false);
+    }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await logoutFirebase();
+    } catch (err) {
+      console.warn('Logout warning:', err);
+    }
     setCurrentUser(null);
     setProfileDropdownOpen(false);
   };
 
-  const handleChangeAvatar = (newAvatarUrl: string) => {
+  const handleChangeAvatar = async (newAvatarUrl: string) => {
     if (!newAvatarUrl || !currentUser) return;
-
-    const updatedUser = { ...currentUser, avatar: newAvatarUrl };
-    const updatedUsers = registeredUsers.map(u => {
-      if (u.id === currentUser.id) {
-        return updatedUser;
-      }
-      return u;
-    });
-
-    setRegisteredUsers(updatedUsers);
-    setCurrentUser(updatedUser);
-    saveStoredData('registeredUsers', updatedUsers);
-    saveStoredData('currentUser', updatedUser);
-
-    if (isSupabaseConfigured) {
-      syncToSupabase('registeredUsers', updatedUsers);
+    try {
+      await updateOwnProfileInFirestore(currentUser.id, { avatar: newAvatarUrl });
+      const updatedUser = { ...currentUser, avatar: newAvatarUrl };
+      setCurrentUser(updatedUser);
+      setRegisteredUsers(prev => prev.map(u => (u.id === currentUser.id ? updatedUser : u)));
+      addToast('Đã cập nhật ảnh đại diện thành công!', 'success');
+      setShowChangeAvatarModal(false);
+    } catch (err: any) {
+      addToast('Lỗi cập nhật ảnh đại diện', 'error', err?.message);
     }
-
-    if (typeof BroadcastChannel !== 'undefined') {
-      try {
-        const ch = new BroadcastChannel('caos_profile_sync');
-        ch.postMessage({ type: 'USERS_UPDATED', users: updatedUsers });
-        ch.close();
-      } catch (err) {
-        console.warn('Broadcast error:', err);
-      }
-    }
-
-    addToast('Đã cập nhật ảnh đại diện thành công!', 'success');
-    setShowChangeAvatarModal(false);
   };
 
   const handleOpenEditProfile = () => {
@@ -2400,64 +2373,37 @@ export default function App() {
     setShowEditProfileModal(true);
   };
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!currentUser) return;
     setEditProfileError('');
     const trimmedName = editProfileFullName.trim();
-    const trimmedUsername = editProfileUsername.trim().toLowerCase();
 
-    if (!trimmedName || !trimmedUsername) {
-      setEditProfileError('Vui lòng nhập đầy đủ Họ và tên và Tên đăng nhập!');
+    if (!trimmedName) {
+      setEditProfileError('Vui lòng nhập Họ và tên!');
       return;
     }
 
-    if (trimmedUsername.length < 3) {
-      setEditProfileError('Tên đăng nhập phải có ít nhất 3 ký tự!');
-      return;
+    try {
+      await updateOwnProfileInFirestore(currentUser.id, {
+        fullName: trimmedName,
+        avatar: editProfileAvatar || currentUser.avatar
+      });
+      const updatedUser: AppUserProfile = {
+        ...currentUser,
+        fullName: trimmedName,
+        avatar: editProfileAvatar || currentUser.avatar
+      };
+      setCurrentUser(updatedUser);
+      setRegisteredUsers(prev => prev.map(u => (u.id === currentUser.id ? updatedUser : u)));
+      addToast('Đã cập nhật thông tin hồ sơ!', 'success');
+      setShowEditProfileModal(false);
+    } catch (err: any) {
+      setEditProfileError(err?.message || 'Không thể lưu hồ sơ!');
     }
-
-    // Check if username is used by another user
-    const isTaken = registeredUsers.some(
-      u => u.id !== currentUser?.id && u.username.toLowerCase() === trimmedUsername
-    );
-    if (isTaken) {
-      setEditProfileError('Tên đăng nhập này đã được sử dụng bởi tài khoản khác!');
-      return;
-    }
-
-    const updatedUser = {
-      ...currentUser,
-      fullName: trimmedName,
-      username: trimmedUsername,
-      avatar: editProfileAvatar || currentUser?.avatar,
-      password: editProfilePassword.trim() ? editProfilePassword.trim() : currentUser?.password
-    };
-
-    const updatedUsers = registeredUsers.map(u => u.id === currentUser?.id ? updatedUser : u);
-    setRegisteredUsers(updatedUsers);
-    setCurrentUser(updatedUser);
-    saveStoredData('registeredUsers', updatedUsers);
-    saveStoredData('currentUser', updatedUser);
-
-    if (isSupabaseConfigured) {
-      syncToSupabase('registeredUsers', updatedUsers);
-    }
-
-    if (typeof BroadcastChannel !== 'undefined') {
-      try {
-        const ch = new BroadcastChannel('caos_profile_sync');
-        ch.postMessage({ type: 'USERS_UPDATED', users: updatedUsers });
-        ch.close();
-      } catch (err) {
-        console.warn('Broadcast error:', err);
-      }
-    }
-
-    addToast('Đã cập nhật thông tin hồ sơ!', 'success', `Cập nhật thành công cho @${trimmedUsername}`);
-    setShowEditProfileModal(false);
   };
 
-  const handleChangePassword = (e: React.FormEvent) => {
+  const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setChangePasswordError('');
     setChangePasswordSuccess('');
@@ -2466,16 +2412,12 @@ export default function App() {
       setChangePasswordError('Vui lòng nhập mật khẩu hiện tại!');
       return;
     }
-    if (changePasswordState.oldPassword !== currentUser?.password) {
-      setChangePasswordError('Mật khẩu hiện tại không chính xác!');
-      return;
-    }
     if (!changePasswordState.newPassword) {
       setChangePasswordError('Mật khẩu mới không được để trống!');
       return;
     }
-    if (changePasswordState.newPassword.length < 3) {
-      setChangePasswordError('Mật khẩu mới phải có ít nhất 3 ký tự!');
+    if (changePasswordState.newPassword.length < 6) {
+      setChangePasswordError('Mật khẩu mới phải có ít nhất 6 ký tự!');
       return;
     }
     if (changePasswordState.newPassword !== changePasswordState.confirmPassword) {
@@ -2483,111 +2425,49 @@ export default function App() {
       return;
     }
 
-    // Save updated users list
-    const updatedUser = { ...currentUser, password: changePasswordState.newPassword };
-    const updatedUsers = registeredUsers.map(u => {
-      if (u.id === currentUser?.id) {
-        return updatedUser;
-      }
-      return u;
-    });
-
-    setRegisteredUsers(updatedUsers);
-    setCurrentUser(updatedUser);
-    saveStoredData('registeredUsers', updatedUsers);
-    saveStoredData('currentUser', updatedUser);
-
-    if (isSupabaseConfigured) {
-      syncToSupabase('registeredUsers', updatedUsers);
+    try {
+      await changeOwnPasswordFirebase(changePasswordState.oldPassword, changePasswordState.newPassword);
+      setChangePasswordSuccess('Chúc mừng! Đã đổi mật khẩu bảo mật thành công!');
+      setChangePasswordState({ oldPassword: '', newPassword: '', confirmPassword: '' });
+    } catch (err: any) {
+      setChangePasswordError(translateFirebaseAuthError(err));
     }
-
-    if (typeof BroadcastChannel !== 'undefined') {
-      try {
-        const ch = new BroadcastChannel('caos_profile_sync');
-        ch.postMessage({ type: 'USERS_UPDATED', users: updatedUsers });
-        ch.close();
-      } catch (err) {
-        console.warn('Broadcast error:', err);
-      }
-    }
-
-    setChangePasswordSuccess('Chúc mừng! Đã đổi mật khẩu thành công!');
-    setChangePasswordState({ oldPassword: '', newPassword: '', confirmPassword: '' });
   };
 
-  const handleVerifyForgotPassword = (e: React.FormEvent) => {
+  const handleForgotPasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setForgotError('');
     setForgotSuccess('');
 
-    if (!forgotUsername.trim() || !forgotFullName.trim()) {
-      setForgotError('Vui lòng điền đầy đủ thông tin yêu cầu!');
+    const input = forgotUsername.trim().toLowerCase();
+    if (!input) {
+      setForgotError('Vui lòng nhập Email hoặc Tên tài khoản!');
       return;
     }
 
-    const matchedUser = registeredUsers.find(
-      u => u.username.toLowerCase() === forgotUsername.trim().toLowerCase() &&
-           u.fullName.toLowerCase() === forgotFullName.trim().toLowerCase()
-    );
-
-    if (!matchedUser) {
-      setForgotError('Không tìm thấy tài khoản khớp với thông tin cung cấp!');
+    if (!input.includes('@') || input.endsWith('@caos.local')) {
+      setForgotError('Tài khoản nhân viên nội bộ không thể tự đặt lại mật khẩu. Vui lòng liên hệ Quản trị viên (Admin) để được cấp mật khẩu mới.');
       return;
     }
 
-    setForgotStep(2);
+    try {
+      await sendPasswordResetForEmail(input);
+      setForgotSuccess(`Đã gửi liên kết đặt lại mật khẩu tới email ${input}. Vui lòng kiểm tra hộp thư (kể cả mục Spam).`);
+    } catch (err: any) {
+      setForgotError(translateFirebaseAuthError(err));
+    }
   };
 
-  const handleResetForgotPassword = (e: React.FormEvent) => {
-    e.preventDefault();
-    setForgotError('');
-    setForgotSuccess('');
-
-    if (!forgotNewPassword) {
-      setForgotError('Vui lòng nhập mật khẩu mới!');
-      return;
-    }
-
-    if (forgotNewPassword.length < 3) {
-      setForgotError('Mật khẩu mới phải có ít nhất 3 ký tự!');
-      return;
-    }
-
-    if (forgotNewPassword !== forgotConfirmPassword) {
-      setForgotError('Xác nhận mật khẩu mới không trùng khớp!');
-      return;
-    }
-
-    const updatedUsers = registeredUsers.map(u => {
-      if (u.username.toLowerCase() === forgotUsername.trim().toLowerCase() &&
-          u.fullName.toLowerCase() === forgotFullName.trim().toLowerCase()) {
-        return { ...u, password: forgotNewPassword };
-      }
-      return u;
-    });
-
-    setRegisteredUsers(updatedUsers);
-    addToast('Đặt lại mật khẩu thành công! Hãy đăng nhập.', 'success');
-    
-    // Clear forgot states
-    setForgotUsername('');
-    setForgotFullName('');
-    setForgotNewPassword('');
-    setForgotConfirmPassword('');
-    setForgotStep(1);
-    setShowForgotPasswordModal(false);
-  };
-
-  const handleAddNewStaff = (e: React.FormEvent) => {
+  const handleAddNewStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     setStaffError('');
 
     const username = newStaffUser.username.trim().toLowerCase();
     const fullName = newStaffUser.fullName.trim();
     const password = newStaffUser.password;
-    const role = newStaffUser.role;
+    const role = newStaffUser.role === 'admin' ? 'admin' : 'staff';
 
-    if (!username || !password || !fullName) {
+    if (!username || !fullName || (!editingStaffId && !password)) {
       setStaffError('Vui lòng nhập đầy đủ tất cả thông tin!');
       return;
     }
@@ -2597,98 +2477,81 @@ export default function App() {
       return;
     }
 
-    // Handle Edit Mode
-    if (editingStaffId) {
-      const isTaken = registeredUsers.some(u => u.id !== editingStaffId && u.username.toLowerCase() === username);
-      if (isTaken) {
-        setStaffError('Tên tài khoản này đã được sử dụng!');
-        return;
-      }
-
-      const updatedUsers = registeredUsers.map(u => {
-        if (u.id === editingStaffId) {
-          return {
-            ...u,
-            username,
-            fullName,
-            password,
-            role
-          };
-        }
-        return u;
-      });
-
-      setRegisteredUsers(updatedUsers);
-      saveStoredData('registeredUsers', updatedUsers);
-      if (isSupabaseConfigured) {
-        syncToSupabase('registeredUsers', updatedUsers);
-      }
-
-      if (editingStaffId === currentUser?.id) {
-        const updatedSelf = { ...currentUser, username, fullName, password, role };
-        setCurrentUser(updatedSelf);
-        saveStoredData('currentUser', updatedSelf);
-      }
-
-      if (typeof BroadcastChannel !== 'undefined') {
-        try {
-          const ch = new BroadcastChannel('caos_profile_sync');
-          ch.postMessage({ type: 'USERS_UPDATED', users: updatedUsers });
-          ch.close();
-        } catch (err) {
-          console.warn('Broadcast error:', err);
-        }
-      }
-
-      setEditingStaffId(null);
-      setNewStaffUser({ username: '', password: '', fullName: '', role: 'staff' });
-      setStaffError('Đã cập nhật tài khoản thành công!');
-      addToast('Cập nhật tài khoản thành công!', 'success');
+    if (password && password.length < 6) {
+      setStaffError('Mật khẩu phải dài từ 6 ký tự trở lên để đảm bảo bảo mật!');
       return;
     }
 
-    // Add Mode
-    if (registeredUsers.some(u => u.username.toLowerCase() === username)) {
-      setStaffError('Tên tài khoản này đã được sử dụng!');
+    try {
+      if (editingStaffId) {
+        await callAdminUsersApi('update-user', {
+          uid: editingStaffId,
+          fullName,
+          role,
+          password: password || undefined
+        });
+        const refreshed = await fetchAllUsersFromFirestore();
+        setRegisteredUsers(refreshed);
+
+        if (editingStaffId === currentUser?.id) {
+          const self = refreshed.find(u => u.id === currentUser.id);
+          if (self) setCurrentUser(self);
+        }
+
+        setEditingStaffId(null);
+        setNewStaffUser({ username: '', password: '', fullName: '', role: 'staff' });
+        setStaffError('Đã cập nhật tài khoản thành công!');
+        addToast('Cập nhật tài khoản thành công!', 'success');
+      } else {
+        await callAdminUsersApi('create-user', {
+          username,
+          password,
+          fullName,
+          role
+        });
+        const refreshed = await fetchAllUsersFromFirestore();
+        setRegisteredUsers(refreshed);
+        setNewStaffUser({ username: '', password: '', fullName: '', role: 'staff' });
+        setStaffError('Đã tạo tài khoản thành công!');
+        addToast('Đã tạo tài khoản nhân viên mới!', 'success');
+      }
+    } catch (err: any) {
+      setStaffError(err?.message || 'Không thể lưu tài khoản!');
+    }
+  };
+
+  const handleDeleteStaff = async (id: string) => {
+    if (id === currentUser?.id) {
+      setStaffError('Không thể tự xóa tài khoản đang đăng nhập!');
       return;
     }
-
-    const newUserObj = {
-      id: Date.now().toString(),
-      username,
-      password,
-      fullName,
-      role,
-      avatar: role === 'admin' 
-        ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop&crop=faces'
-        : 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=faces'
-    };
-
-    const nextUsers = [...registeredUsers, newUserObj];
-    setRegisteredUsers(nextUsers);
-    saveStoredData('registeredUsers', nextUsers);
-    if (isSupabaseConfigured) {
-      syncToSupabase('registeredUsers', nextUsers);
+    try {
+      await callAdminUsersApi('delete-user', { uid: id });
+      const refreshed = await fetchAllUsersFromFirestore();
+      setRegisteredUsers(refreshed);
+      if (editingStaffId === id) {
+        setEditingStaffId(null);
+        setNewStaffUser({ username: '', password: '', fullName: '', role: 'staff' });
+      }
+      setStaffError('Đã xóa tài khoản thành công!');
+      addToast('Đã xóa tài khoản!', 'info');
+    } catch (err: any) {
+      setStaffError(err?.message || 'Không thể xóa tài khoản!');
     }
-    setNewStaffUser({ username: '', password: '', fullName: '', role: 'staff' });
-    setStaffError('Đã tạo tài khoản thành công!');
-    addToast('Đã tạo tài khoản nhân viên mới!', 'success');
   };
 
-  const handleDeleteStaff = (id: string) => {
-    const nextUsers = registeredUsers.filter(u => u.id !== id);
-    setRegisteredUsers(nextUsers);
-    saveStoredData('registeredUsers', nextUsers);
-    if (isSupabaseConfigured) {
-      syncToSupabase('registeredUsers', nextUsers);
-    }
-    if (editingStaffId === id) {
-      setEditingStaffId(null);
-      setNewStaffUser({ username: '', password: '', fullName: '', role: 'staff' });
-    }
-    setStaffError('Đã xóa tài khoản thành công!');
-    addToast('Đã xóa tài khoản!', 'info');
-  };
+  // While checking Firebase Auth session on initial load
+  if (authInitializing) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-slate-200 select-none">
+        <div className="w-12 h-12 rounded-2xl bg-orange-600/20 border border-orange-500/30 flex items-center justify-center mb-4 animate-pulse">
+          <ShieldCheck className="w-6 h-6 text-orange-400" />
+        </div>
+        <p className="text-sm font-bold text-white tracking-wide">Đang xác thực phiên đăng nhập...</p>
+        <p className="text-xs text-slate-400 mt-1">Kết nối bảo mật Firebase Auth</p>
+      </div>
+    );
+  }
 
   // If user is not authenticated, render the glorious login experience screen
   if (!currentUser) {
@@ -2820,15 +2683,93 @@ export default function App() {
             
             <div className="bg-slate-900/95 backdrop-blur-md border border-slate-800 p-5 xs:p-7 sm:p-9 rounded-2xl shadow-2xl space-y-4 xs:space-y-5 transition duration-300 hover:border-slate-700/60 hover:shadow-[0_0_50px_-12px_rgba(249,115,22,0.15)]">
               
-              {!isRegisterMode ? (
-                // LOGIN Giao diện
+              {needsAdminSetup ? (
+                // FIRST-TIME ADMIN BOOTSTRAP (Only shown once when zero admins exist in Firebase)
+                <>
+                  <div className="space-y-2 select-none">
+                    <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-widest bg-emerald-500/10 px-3 py-1 rounded-lg border border-emerald-500/25 inline-block leading-none">
+                      Thiết lập bảo mật lần đầu
+                    </span>
+                    <h3 className="text-2xl font-black text-white tracking-tight">Tạo Quản trị viên gốc</h3>
+                    <p className="text-slate-400 text-xs">Hệ thống chưa có tài khoản Quản trị trên Firebase Auth. Hãy đặt mật khẩu mạnh để khóa quyền quản trị.</p>
+                  </div>
+
+                  {bootstrapError && (
+                    <div className="bg-rose-500/10 border border-rose-500/30 p-3.5 rounded-xl text-xs text-rose-450 font-medium flex items-center gap-2.5">
+                      <span className="p-1 bg-rose-500/20 text-rose-400 rounded-lg shrink-0">
+                        <Lock className="w-3.5 h-3.5" />
+                      </span>
+                      <span>{bootstrapError}</span>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleBootstrapAdmin} className="space-y-3.5">
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Họ và tên</label>
+                      <input
+                        type="text"
+                        required
+                        value={bootstrapFullName}
+                        onChange={(e) => setBootstrapFullName(e.target.value)}
+                        placeholder="Chủ tiệm / Quản trị viên"
+                        className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm font-semibold text-white focus:outline-hidden focus:border-orange-500"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Tên đăng nhập (hoặc Gmail)</label>
+                      <input
+                        type="text"
+                        required
+                        value={bootstrapUsername}
+                        onChange={(e) => setBootstrapUsername(e.target.value)}
+                        placeholder="ví dụ: admin hoặc email@gmail.com"
+                        className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm font-bold text-white font-mono lowercase focus:outline-hidden focus:border-orange-500"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Mật khẩu mới (tối thiểu 6 ký tự)</label>
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={bootstrapPassword}
+                        onChange={(e) => setBootstrapPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm font-bold text-white font-mono focus:outline-hidden focus:border-orange-500"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Xác nhận mật khẩu</label>
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={bootstrapConfirm}
+                        onChange={(e) => setBootstrapConfirm(e.target.value)}
+                        placeholder="Nhập lại mật khẩu"
+                        className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm font-bold text-white font-mono focus:outline-hidden focus:border-orange-500"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={authLoading}
+                      className="w-full py-3 px-4 rounded-xl text-xs font-bold text-white shadow-lg hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                      style={{ backgroundColor: logoIconColor }}
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      {authLoading ? 'Đang khởi tạo...' : 'Hoàn tất thiết lập Quản trị viên'}
+                    </button>
+                  </form>
+                </>
+              ) : (
+                // SECURE FIREBASE LOGIN
                 <>
                   <div className="space-y-2 select-none">
                     <span className="text-[10px] font-bold text-orange-400 uppercase tracking-widest bg-orange-500/10 px-3 py-1 rounded-lg border border-orange-500/25 inline-block leading-none">
-                      Hệ thống vận hành
+                      Hệ thống vận hành bảo mật
                     </span>
                     <h3 className="text-2xl font-black text-white tracking-tight">Đăng nhập cổng kết nối</h3>
-                    <p className="text-slate-400 text-xs">Vui lòng nhập tài khoản và mật khẩu được cấp để làm việc.</p>
+                    <p className="text-slate-400 text-xs">Vui lòng nhập tài khoản và mật khẩu được Quản trị viên cấp.</p>
                   </div>
 
                   {/* ERROR FLASH */}
@@ -2846,7 +2787,7 @@ export default function App() {
                     
                     {/* Username field */}
                     <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Tên tài khoản (Username)</label>
+                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Tên tài khoản hoặc Email</label>
                       <div className="relative group">
                         <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-500 transition-colors group-focus-within:text-orange-400">
                           <User className="w-4 h-4" />
@@ -2854,9 +2795,10 @@ export default function App() {
                         <input
                           type="text"
                           required
+                          autoComplete="username"
                           value={usernameInput}
                           onChange={(e) => setUsernameInput(e.target.value)}
-                          placeholder="ví dụ: admin"
+                          placeholder="ví dụ: admin hoặc email@gmail.com"
                           className="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm font-semibold text-white placeholder-slate-600 focus:outline-hidden focus:border-orange-500 focus:ring-1 focus:ring-orange-500/30 transition-all font-mono"
                         />
                       </div>
@@ -2878,7 +2820,7 @@ export default function App() {
                             setForgotSuccess('');
                             setShowForgotPasswordModal(true);
                           }}
-                          className="font-bold text-orange-400 hover:text-orange-300 hover:underline transition-colors cursor-pointer animate-pulse"
+                          className="font-bold text-orange-400 hover:text-orange-300 hover:underline transition-colors cursor-pointer"
                         >
                           Quên mật khẩu?
                         </button>
@@ -2890,10 +2832,11 @@ export default function App() {
                         <input
                           type={showPassword ? 'text' : 'password'}
                           required
+                          autoComplete="current-password"
                           value={passwordInput}
                           onChange={(e) => setPasswordInput(e.target.value)}
                           placeholder="••••••••"
-                          className="w-full pl-10 pr-10 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm font-semibold text-white placeholder-slate-6o0 focus:outline-hidden focus:border-orange-500 focus:ring-1 focus:ring-orange-500/30 transition-all font-mono"
+                          className="w-full pl-10 pr-10 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm font-semibold text-white placeholder-slate-600 focus:outline-hidden focus:border-orange-500 focus:ring-1 focus:ring-orange-500/30 transition-all font-mono"
                         />
                         <button
                           type="button"
@@ -2907,213 +2850,43 @@ export default function App() {
 
                     <button
                       type="submit"
-                      className="w-full py-3 px-4 rounded-xl text-xs font-bold text-white shadow-lg shadow-orange-950/10 hover:brightness-110 active:scale-[0.98] transition-all text-center flex items-center justify-center gap-2 cursor-pointer mt-2"
+                      disabled={authLoading}
+                      className="w-full py-3 px-4 rounded-xl text-xs font-bold text-white shadow-lg shadow-orange-950/10 hover:brightness-110 active:scale-[0.98] transition-all text-center flex items-center justify-center gap-2 cursor-pointer mt-2 disabled:opacity-60"
                       style={{ backgroundColor: logoIconColor }}
                     >
                       <UserCheck className="w-4 h-4" />
-                      Truy cập hệ thống
+                      {authLoading ? 'Đang xác thực...' : 'Truy cập hệ thống'}
                     </button>
 
                   </form>
 
-                  {/* SIGN UP TOGGLE */}
-                  <div className="text-center text-xs text-slate-400 select-none pt-1 border-t border-slate-800/40">
-                    Chưa có tài khoản?{" "}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsRegisterMode(true);
-                        setRegisterError('');
-                        setRegisterSuccess('');
-                      }}
-                      className="text-orange-400 font-bold hover:text-orange-300 transition-colors hover:underline cursor-pointer"
-                    >
-                      Đăng ký tài khoản mới ngay
-                    </button>
+                  {/* GOOGLE SIGN-IN FOR AUTHORIZED ACCOUNTS */}
+                  <div className="relative flex py-1 items-center">
+                    <div className="flex-grow border-t border-slate-800"></div>
+                    <span className="flex-shrink mx-3 text-[10px] font-bold uppercase tracking-widest text-slate-500">hoặc</span>
+                    <div className="flex-grow border-t border-slate-800"></div>
                   </div>
 
-                  {/* PRESENTS AUTOFILLS Badges */}
-                  <div className="pt-2.5 space-y-2 border-t border-slate-800/30">
-                    <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest block text-center">Tài khoản dùng thử Demo</span>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      
-                      {/* Admin Quick button */}
-                      <button
-                        type="button"
-                        onClick={() => handleAutofill('admin', '12345')}
-                        className="p-2.5 rounded-xl border border-dashed border-slate-800 bg-slate-950/40 text-left hover:bg-slate-950 hover:border-orange-500/40 hover:shadow-md transition duration-200 flex flex-col justify-between cursor-pointer group"
-                      >
-                        <div className="w-full flex items-center justify-between mb-1.5">
-                          <span className="text-[9px] text-indigo-400 font-extrabold uppercase tracking-widest bg-indigo-500/10 px-1.5 py-0.5 rounded border border-indigo-500/15 leading-none">Admin</span>
-                          <User className="w-3 h-3 text-slate-600 group-hover:text-indigo-400 transition-colors" />
-                        </div>
-                        <div className="min-w-0">
-                          <span className="text-[11px] font-bold text-white block group-hover:text-orange-400 transition-colors truncate">Tài khoản Quản trị</span>
-                          <span className="text-[9px] text-slate-500 font-mono block truncate">admin / 12345</span>
-                        </div>
-                      </button>
+                  <button
+                    type="button"
+                    disabled={authLoading}
+                    onClick={handleGoogleLogin}
+                    className="w-full py-2.5 px-4 rounded-xl text-xs font-bold text-slate-200 bg-slate-950 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 transition-all flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <svg className="w-4 h-4" viewBox="0 0 24 24">
+                      <path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z"/>
+                      <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6l3.7 2.9c2.2-2 3.7-5 3.7-8.7z"/>
+                      <path fill="#FBBC05" d="M5.3 14.8c-.2-.8-.4-1.6-.4-2.8s.2-2 .4-2.8L1.6 6.4C.6 8.4 0 10.6 0 12.8s.6 4.4 1.6 6.4l3.7-2.4z"/>
+                      <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5l-3.7 2.8C3.5 21.4 7.4 24 12 24z"/>
+                    </svg>
+                    <span>Đăng nhập bằng Google (Tài khoản đã cấp quyền)</span>
+                  </button>
 
-                      {/* Staff Quick button */}
-                      <button
-                        type="button"
-                        onClick={() => handleAutofill('nhanvien', '123')}
-                        className="p-2.5 rounded-xl border border-dashed border-slate-800 bg-slate-950/40 text-left hover:bg-slate-950 hover:border-orange-500/40 hover:shadow-md transition duration-200 flex flex-col justify-between cursor-pointer group"
-                      >
-                        <div className="w-full flex items-center justify-between mb-1.5">
-                          <span className="text-[9px] text-emerald-400 font-extrabold uppercase tracking-widest bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/15 leading-none">Staff</span>
-                          <User className="w-3 h-3 text-slate-600 group-hover:text-emerald-450 transition-colors" />
-                        </div>
-                        <div className="min-w-0">
-                          <span className="text-[11px] font-bold text-white block group-hover:text-orange-400 transition-colors truncate">Tài khoản Nhân viên</span>
-                          <span className="text-[9px] text-slate-500 font-mono block truncate">nhanvien / 123</span>
-                        </div>
-                      </button>
-
-                    </div>
-                  </div>
-                </>
-              ) : (
-                // REGISTER Giao diện
-                <>
-                  <div className="space-y-2 select-none">
-                    <span className="text-[10px] font-bold text-orange-400 uppercase tracking-widest bg-orange-500/10 px-2.5 py-1 rounded-md border border-orange-500/20 inline-block leading-none">
-                      Đăng ký thành viên
-                    </span>
-                    <h3 className="text-2xl font-black text-white tracking-tight flex items-center gap-2">
-                      <UserPlus className="w-6 h-6 text-orange-400" />
-                      Đăng ký mới
-                    </h3>
-                    <p className="text-slate-400 text-xs">Vui lòng điền thông tin để đăng ký thành viên hệ thống.</p>
-                  </div>
-
-                  {/* ERROR/SUCCESS FLASH */}
-                  {registerError && (
-                    <div className="bg-rose-500/10 border border-rose-500/30 p-3.5 rounded-xl text-xs text-rose-450 font-medium flex items-center gap-2 animate-pulse">
-                      <span className="p-1 bg-rose-500/20 text-rose-450 rounded-md shrink-0">
-                        <Lock className="w-3.5 h-3.5" />
-                      </span>
-                      <span>{registerError}</span>
-                    </div>
-                  )}
-                  {registerSuccess && (
-                    <div className="bg-emerald-500/10 border border-emerald-500/30 p-3.5 rounded-xl text-xs text-emerald-400 font-semibold flex items-center gap-2 animate-pulse">
-                      <span className="p-1 bg-emerald-500/20 text-emerald-450 rounded-md shrink-0">
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                      </span>
-                      <span>{registerSuccess}</span>
-                    </div>
-                  )}
-
-                  <form onSubmit={handleRegister} className="space-y-4">
-                    
-                    {/* Họ và tên */}
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Họ và tên nhân viên</label>
-                      <div className="relative">
-                        <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-500">
-                          <User className="w-4 h-4" />
-                        </span>
-                        <input
-                          type="text"
-                          required
-                          value={regFullName}
-                          onChange={(e) => setRegFullName(e.target.value)}
-                          placeholder="ví dụ: Trần Văn C"
-                          className="w-full pl-9.5 pr-4 py-2.5 bg-slate-950/80 border border-slate-800 rounded-xl text-sm font-semibold text-white placeholder-slate-650 focus:outline-hidden focus:border-orange-500 transition-all font-sans"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Username */}
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Tên đăng nhập (Username)</label>
-                      <div className="relative">
-                        <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-500">
-                          <User className="w-4 h-4" />
-                        </span>
-                        <input
-                          type="text"
-                          required
-                          value={regUsername}
-                          onChange={(e) => setRegUsername(e.target.value)}
-                          placeholder="ví dụ: nhanvien_c"
-                          className="w-full pl-9.5 pr-4 py-2.5 bg-slate-950/80 border border-slate-800 rounded-xl text-sm font-bold text-white placeholder-slate-650 focus:outline-hidden focus:border-orange-500 transition-all font-mono lowercase"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Password */}
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Mật khẩu (Password)</label>
-                      <div className="relative">
-                        <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-500">
-                          <Lock className="w-4 h-4" />
-                        </span>
-                        <input
-                          type="password"
-                          required
-                          value={regPassword}
-                          onChange={(e) => setRegPassword(e.target.value)}
-                          placeholder="Tối thiểu 3 ký tự..."
-                          className="w-full pl-9.5 pr-4 py-2.5 bg-slate-950/80 border border-slate-800 rounded-xl text-sm font-bold text-white placeholder-slate-650 focus:outline-hidden focus:border-orange-500 transition-all font-mono"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Role segment */}
-                    <div className="space-y-1.5 pt-1">
-                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Vai trò thành viên</label>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setRegRole('staff')}
-                          className={`flex-grow py-2 rounded-xl border text-xs font-bold transition-all text-center cursor-pointer ${
-                            regRole === 'staff'
-                              ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400 font-extrabold'
-                              : 'border-slate-800 text-slate-400 hover:bg-slate-950 bg-transparent'
-                          }`}
-                        >
-                          Nhân viên (Staff)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setRegRole('admin')}
-                          className={`flex-grow py-2 rounded-xl border text-xs font-bold transition-all text-center cursor-pointer ${
-                            regRole === 'admin'
-                              ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400 font-extrabold'
-                              : 'border-slate-800 text-slate-400 hover:bg-slate-950 bg-transparent'
-                          }`}
-                        >
-                          Quản trị (Admin)
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Submit Button */}
-                    <button
-                      type="submit"
-                      className="w-full py-3 px-4 rounded-xl text-xs font-bold text-white shadow-lg hover:filter hover:brightness-110 active:scale-[0.98] transition-all text-center flex items-center justify-center gap-2 cursor-pointer mt-4"
-                      style={{ backgroundColor: logoIconColor }}
-                    >
-                      <UserPlus className="w-4 h-4" />
-                      Đăng ký tài khoản
-                    </button>
-
-                  </form>
-
-                  {/* BACK TO LOGIN */}
-                  <div className="text-center text-xs text-slate-400 pt-2 select-none border-t border-slate-800/40">
-                    Đã có tài khoản?{" "}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsRegisterMode(false);
-                        setRegisterError('');
-                        setRegisterSuccess('');
-                      }}
-                    >
-                      Quay lại đăng nhập
-                    </button>
+                  <div className="pt-2 border-t border-slate-800/60 text-center">
+                    <p className="text-[11px] text-slate-500 flex items-center justify-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>Tài khoản nội bộ do Quản trị viên cấp. Không hỗ trợ tự đăng ký.</span>
+                    </p>
                   </div>
                 </>
               )}
@@ -3136,7 +2909,7 @@ export default function App() {
                   <div>
                     <h3 className="font-bold text-white text-base">Khôi phục mật khẩu</h3>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                      {forgotStep === 1 ? 'Xác minh thông tin tài khoản của bạn' : 'Thiết lập mật khẩu mới cho tài khoản'}
+                      Gửi liên kết đặt lại qua Email hoặc liên hệ Quản trị viên
                     </p>
                   </div>
                 </div>
@@ -3159,109 +2932,50 @@ export default function App() {
                   </div>
                 )}
 
-                {forgotStep === 1 ? (
-                  // STEP 1: VERIFICATION FORM
-                  <form onSubmit={handleVerifyForgotPassword} className="space-y-4">
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                        Tên tài khoản (Username)
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={forgotUsername}
-                        onChange={(e) => setForgotUsername(e.target.value)}
-                        placeholder="Nhập tên tài khoản của bạn"
-                        className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm font-semibold text-white placeholder-slate-600 focus:outline-hidden focus:border-orange-500 transition-all font-mono"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                        Họ và tên đã đăng ký
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={forgotFullName}
-                        onChange={(e) => setForgotFullName(e.target.value)}
-                        placeholder="Nhập họ và tên đầy đủ của bạn"
-                        className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm font-semibold text-white placeholder-slate-600 focus:outline-hidden focus:border-orange-500 transition-all"
-                      />
-                    </div>
-
-                    <div className="pt-2 flex items-center justify-end gap-3 select-none">
-                      <button
-                        type="button"
-                        onClick={() => setShowForgotPasswordModal(false)}
-                        className="px-4 py-2 border border-slate-800 hover:bg-slate-800 rounded-xl text-xs font-bold text-slate-400 hover:text-white transition cursor-pointer"
-                      >
-                        Hủy bỏ
-                      </button>
-                      <button
-                        type="submit"
-                        className="px-5 py-2 bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs rounded-xl transition shadow-xs cursor-pointer flex items-center gap-1.5"
-                      >
-                        <span>Tiếp theo</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  // STEP 2: RESET PASSWORD FORM
-                  <form onSubmit={handleResetForgotPassword} className="space-y-4">
-                    <div className="p-3 bg-slate-950/80 border border-slate-800 rounded-xl text-xs space-y-1">
-                      <span className="text-[10px] text-slate-500 font-bold uppercase block tracking-wider">Tài khoản xác minh:</span>
-                      <span className="text-sm font-bold text-orange-400 font-mono block">{forgotUsername}</span>
-                      <span className="text-[11px] text-slate-300 block">{forgotFullName}</span>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                        Mật khẩu mới
-                      </label>
-                      <input
-                        type="password"
-                        required
-                        value={forgotNewPassword}
-                        onChange={(e) => setForgotNewPassword(e.target.value)}
-                        placeholder="Mật khẩu từ 3 ký tự trở lên"
-                        className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm font-semibold text-white placeholder-slate-600 focus:outline-hidden focus:border-orange-500 transition-all font-mono"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                        Xác nhận mật khẩu mới
-                      </label>
-                      <input
-                        type="password"
-                        required
-                        value={forgotConfirmPassword}
-                        onChange={(e) => setForgotConfirmPassword(e.target.value)}
-                        placeholder="Nhập lại mật khẩu mới"
-                        className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm font-semibold text-white placeholder-slate-600 focus:outline-hidden focus:border-orange-500 transition-all font-mono"
-                      />
-                    </div>
-
-                    <div className="pt-2 flex items-center justify-end gap-3 select-none">
-                      <button
-                        type="button"
-                        onClick={() => setForgotStep(1)}
-                        className="px-4 py-2 border border-slate-800 hover:bg-slate-800 rounded-xl text-xs font-bold text-slate-400 hover:text-white transition cursor-pointer"
-                      >
-                        Quay lại
-                      </button>
-                      <button
-                        type="submit"
-                        className="px-5 py-2 bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs rounded-xl transition shadow-xs cursor-pointer flex items-center gap-1.5"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Xác minh đặt lại</span>
-                      </button>
-                    </div>
-                  </form>
+                {forgotSuccess && (
+                  <div className="bg-emerald-500/10 border border-emerald-500/30 p-3 rounded-xl text-xs text-emerald-400 font-semibold flex items-center gap-2.5">
+                    <span className="shrink-0 p-1 bg-emerald-500/20 text-emerald-400 rounded-md">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                    </span>
+                    <span>{forgotSuccess}</span>
+                  </div>
                 )}
+
+                <form onSubmit={handleForgotPasswordSubmit} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                      Email tài khoản (Gmail)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={forgotUsername}
+                      onChange={(e) => setForgotUsername(e.target.value)}
+                      placeholder="Nhập email đã đăng ký (vd: ten@gmail.com)"
+                      className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm font-semibold text-white placeholder-slate-600 focus:outline-hidden focus:border-orange-500 transition-all font-mono"
+                    />
+                    <p className="text-[11px] text-slate-400 leading-relaxed pt-1">
+                      * Nếu bạn dùng tài khoản nhân viên nội bộ (không gắn Gmail), vui lòng nhờ <strong className="text-orange-400">Quản trị viên (Admin)</strong> cấp lại mật khẩu mới trong mục Quản lý tài khoản.
+                    </p>
+                  </div>
+
+                  <div className="pt-2 flex items-center justify-end gap-3 select-none">
+                    <button
+                      type="button"
+                      onClick={() => setShowForgotPasswordModal(false)}
+                      className="px-4 py-2 border border-slate-800 hover:bg-slate-800 rounded-xl text-xs font-bold text-slate-400 hover:text-white transition cursor-pointer"
+                    >
+                      Đóng
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2 bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs rounded-xl transition shadow-xs cursor-pointer flex items-center gap-1.5"
+                    >
+                      <span>Gửi link đặt lại</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </form>
               </div>
 
             </div>
@@ -4987,14 +4701,15 @@ export default function App() {
 
                   {/* Username */}
                   <div className="space-y-1">
-                    <label className="block font-bold text-gray-705">Tên đăng nhập (Username)</label>
+                    <label className="block font-bold text-gray-705">Tên đăng nhập (hoặc Gmail)</label>
                     <input
                       type="text"
                       required
+                      disabled={Boolean(editingStaffId)}
                       value={newStaffUser.username}
                       onChange={(e) => setNewStaffUser(prev => ({ ...prev, username: e.target.value }))}
-                      placeholder="ví dụ: nhanvien_a"
-                      className="w-full px-2.5 py-2 border border-gray-250 rounded-lg text-xs font-bold text-gray-800 font-mono lowercase"
+                      placeholder="ví dụ: nhanvien_a hoặc ten@gmail.com"
+                      className="w-full px-2.5 py-2 border border-gray-250 rounded-lg text-xs font-bold text-gray-800 font-mono lowercase disabled:bg-gray-100 disabled:text-gray-500"
                     />
                   </div>
 
@@ -5097,7 +4812,9 @@ export default function App() {
                           <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-gray-450 mt-0.5">
                             <span className="font-mono text-[10px] text-gray-500">@{user.username}</span>
                             <span>•</span>
-                            <span className="font-mono text-[10px] text-gray-400">MK: <span className="font-bold text-indigo-500">{user.password}</span></span>
+                            <span className="font-mono text-[10px] text-emerald-600 font-semibold flex items-center gap-1">
+                              <ShieldCheck className="w-3 h-3" /> Bảo mật Firebase Auth
+                            </span>
                           </div>
                         </div>
                       </div>
@@ -5117,7 +4834,7 @@ export default function App() {
                           type="button"
                           onClick={() => {
                             setEditingStaffId(user.id);
-                            setNewStaffUser({ username: user.username, password: user.password, fullName: user.fullName, role: user.role });
+                            setNewStaffUser({ username: user.username, password: '', fullName: user.fullName, role: user.role });
                             setStaffError('');
                           }}
                           className={`p-1.5 rounded-lg border transition cursor-pointer ${
