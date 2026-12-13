@@ -10,7 +10,20 @@ import {
   INITIAL_CONTRACTS,
   INITIAL_EXPENSES
 } from './utils/mockData';
-import { isSupabaseConfigured, syncToSupabase, fetchFromSupabase, safeSyncContractsToSupabase, subscribeToSupabaseChanges } from './utils/supabase';
+import {
+  isSupabaseConfigured,
+  syncToSupabase,
+  fetchFromSupabase,
+  safeSyncContractsToSupabase,
+  safeDeleteContractsOnSupabase,
+  syncDeletedIdsToSupabase,
+  fetchDeletedIdsFromSupabase,
+  safeSyncCustomersToSupabase,
+  safeSyncCamerasToSupabase,
+  flushPendingSupabaseSyncs,
+  hasPendingSupabaseSync,
+  subscribeToSupabaseChanges
+} from './utils/supabase';
 import { formatDMY } from './utils/dateUtils';
 import { sendOrderCreatedNotification, checkAndTriggerMorningBriefing, showPushNotification, updateAppBadge, clearAppBadge } from './utils/pushNotification';
 import { broadcastToAllDevices, listenToCrossDeviceAlerts, initFirebaseMessaging, syncContractsToCloud, registerDeviceFCMToken, fetchFullContractsFromFirestore, safeSyncContractsToFirestore, forceSyncContractsToFirestore, syncDataToFirestore, fetchDataFromFirestore, subscribeToFirestoreDoc } from './utils/firebasePush';
@@ -302,6 +315,15 @@ export default function App() {
     return loaded.filter(e => e && e.id && !e.id.startsWith('mock-exp-') && !/^exp-[1-9]$/.test(e.id));
   });
 
+  // Always-fresh refs so async/batched handlers never read stale or empty arrays
+  const contractsRef = useRef<RentalContract[]>(contracts);
+  contractsRef.current = contracts;
+  const customersRef = useRef<Customer[]>(customers);
+  customersRef.current = customers;
+  const camerasRef = useRef<Camera[]>(cameras);
+  camerasRef.current = cameras;
+  const skipNextContractEffectSyncRef = useRef(false);
+
   // Active view tab state (default to 'calendar' as shown in screenshot)
   const [activeTab, setActiveTab] = useState<'calendar' | 'contracts' | 'equipment' | 'revenue' | 'customers' | 'expenses'>('calendar');
 
@@ -537,10 +559,41 @@ export default function App() {
 
     // Lắng nghe thay đổi thời gian thực từ Supabase Realtime (nếu có cấu hình)
     const unsubscribeSupabase = subscribeToSupabaseChanges((key, data) => {
-      if (key === 'contracts' && Array.isArray(data) && data.length > 0) {
+      if (key === 'deleted_contracts' && Array.isArray(data) && data.length > 0) {
+        addDeletedContractIds(data);
+        const delSet = new Set(data);
         setContracts(prev => {
-          const { merged, hasChanges } = mergeContracts(prev, data);
+          const next = prev.filter(c => !delSet.has(c.id));
+          if (next.length !== prev.length) {
+            isDeletingRef.current = true;
+            skipNextContractEffectSyncRef.current = true;
+            saveStoredData('contracts', next);
+            setTimeout(() => { isDeletingRef.current = false; }, 1500);
+            return next;
+          }
+          return prev;
+        });
+      }
+      if (key === 'contracts' && Array.isArray(data)) {
+        if (isDeletingRef.current) return;
+        const deletedSet = getDeletedContractIds();
+        const cleanData = data.filter(
+          (c: any) => c && c.id && !deletedSet.has(c.id) && !isMockContract(c)
+        );
+        setContracts(prev => {
+          if (cleanData.length === 0) {
+            // Chỉ xóa sạch local nếu tất cả đơn local đều nằm trong tombstones
+            const remaining = prev.filter(c => !deletedSet.has(c.id));
+            if (remaining.length !== prev.length) {
+              skipNextContractEffectSyncRef.current = true;
+              saveStoredData('contracts', remaining);
+              return remaining;
+            }
+            return prev;
+          }
+          const { merged, hasChanges } = mergeContracts(prev, cleanData);
           if (hasChanges) {
+            skipNextContractEffectSyncRef.current = true;
             saveStoredData('contracts', merged);
             return merged;
           }
@@ -710,7 +763,9 @@ export default function App() {
     saveStoredData('cameras', cameras);
     syncDataToFirestore('cameras_store', cameras);
     if (isSupabaseConfigured) {
-      syncToSupabase('cameras', cameras);
+      safeSyncCamerasToSupabase(cameras).catch(err => {
+        console.warn('[Supabase Cameras Sync] Error:', err);
+      });
     }
   }, [loaded, cameras]);
 
@@ -724,6 +779,12 @@ export default function App() {
     }
 
     saveStoredData('contracts', contracts);
+
+    // Bỏ qua nếu thay đổi đến từ remote merge hoặc từ handler đã gọi sync trực tiếp
+    if (skipNextContractEffectSyncRef.current) {
+      skipNextContractEffectSyncRef.current = false;
+      return;
+    }
 
     // Nếu đang trong quá trình xóa đơn, TUYỆT ĐỐI KHÔNG chạy safeSync vì safeSync sẽ gộp lại đơn vừa xóa
     if (isDeletingRef.current) {
@@ -746,7 +807,9 @@ export default function App() {
     saveStoredData('customers', customers);
     syncDataToFirestore('customers_store', customers);
     if (isSupabaseConfigured) {
-      syncToSupabase('customers', customers);
+      safeSyncCustomersToSupabase(customers).catch(err => {
+        console.warn('[Supabase Customers Sync] Error:', err);
+      });
     }
   }, [loaded, customers]);
 
@@ -1060,10 +1123,16 @@ export default function App() {
           cloudExpenses = cExp;
         }
 
-        // Lấy danh sách hợp đồng đã xóa từ Cloud để không bao giờ khôi phục đơn đã bị xóa
-        const cloudDeleted = await fetchDataFromFirestore('deleted_contracts_store').catch(() => null);
-        if (cloudDeleted && Array.isArray(cloudDeleted) && cloudDeleted.length > 0) {
-          addDeletedContractIds(cloudDeleted);
+        // Lấy danh sách hợp đồng đã xóa từ Cloud (Supabase + Firestore) để không bao giờ khôi phục đơn đã bị xóa
+        const [cloudDeletedFs, cloudDeletedSb] = await Promise.all([
+          fetchDataFromFirestore('deleted_contracts_store').catch(() => null),
+          isSupabaseConfigured ? fetchDeletedIdsFromSupabase().catch(() => null) : Promise.resolve(null)
+        ]);
+        if (cloudDeletedFs && Array.isArray(cloudDeletedFs) && cloudDeletedFs.length > 0) {
+          addDeletedContractIds(cloudDeletedFs);
+        }
+        if (cloudDeletedSb && Array.isArray(cloudDeletedSb) && cloudDeletedSb.length > 0) {
+          addDeletedContractIds(cloudDeletedSb);
         }
 
         // 2. Fallback / Redundant sync: Thử lấy contracts từ Firestore Cloud Doc
@@ -1110,6 +1179,11 @@ export default function App() {
           setContracts(merged);
           saveStoredData('contracts', merged);
 
+          // Nếu có đơn tạo lúc offline ở local chưa có trên Supabase (hoặc đang pending), đẩy lên ngay
+          if (isSupabaseConfigured && (hasPendingSupabaseSync('contracts') || merged.length > rawContracts.length)) {
+            safeSyncContractsToSupabase(merged).catch(() => null);
+          }
+
           // Nếu Cloud Firestore chứa đơn ảo cũ, lập tức ghi đè dọn sạch Firestore vĩnh viễn!
           if (hasMockContractsInCloud) {
             console.warn('[Auto-Purge] Phát hiện và loại bỏ triệt để các đơn ảo trên Cloud Firestore!');
@@ -1124,6 +1198,9 @@ export default function App() {
           const { deduplicated } = deduplicateContracts(localContracts.filter(c => !isMockContract(c)));
           setContracts(deduplicated);
           saveStoredData('contracts', deduplicated);
+          if (isSupabaseConfigured && deduplicated.length > 0) {
+            safeSyncContractsToSupabase(deduplicated).catch(() => null);
+          }
         }
 
         // Merge thông minh: local luôn thắng, cloud chỉ bổ sung thiết bị chưa có ở local
@@ -1273,20 +1350,42 @@ export default function App() {
     const handleVisibilityOrFocus = async () => {
       if (document.visibilityState === 'visible') {
         try {
-          // 0. Đồng bộ ngay danh sách các đơn đã bị xóa từ Cloud (Tombstones) để xóa ngay trên máy tính
-          const cloudDeleted = await fetchDataFromFirestore('deleted_contracts_store').catch(() => null);
+          // 0. Đồng bộ ngay danh sách các đơn đã bị xóa từ Cloud (Supabase + Firestore Tombstones)
+          const [cloudDeletedFs, cloudDeletedSb] = await Promise.all([
+            fetchDataFromFirestore('deleted_contracts_store').catch(() => null),
+            isSupabaseConfigured ? fetchDeletedIdsFromSupabase().catch(() => null) : Promise.resolve(null)
+          ]);
+          const combinedDeleted = [
+            ...(Array.isArray(cloudDeletedFs) ? cloudDeletedFs : []),
+            ...(Array.isArray(cloudDeletedSb) ? cloudDeletedSb : [])
+          ];
           let currentDeletedSet = getDeletedContractIds();
-          if (cloudDeleted && Array.isArray(cloudDeleted) && cloudDeleted.length > 0) {
-            addDeletedContractIds(cloudDeleted);
+          if (combinedDeleted.length > 0) {
+            addDeletedContractIds(combinedDeleted);
             currentDeletedSet = getDeletedContractIds();
             setContracts(prev => {
               const cleaned = prev.filter(c => !currentDeletedSet.has(c.id));
               if (cleaned.length !== prev.length) {
+                skipNextContractEffectSyncRef.current = true;
                 saveStoredData('contracts', cleaned);
                 return cleaned;
               }
               return prev;
             });
+          }
+
+          // Nếu có dữ liệu tạo lúc offline đang chờ đẩy lên Supabase, đẩy ngay khi quay lại app
+          if (isSupabaseConfigured && hasPendingSupabaseSync()) {
+            const flushed = await flushPendingSupabaseSyncs({
+              contracts: contractsRef.current,
+              customers: customersRef.current,
+              cameras: camerasRef.current
+            });
+            if (flushed.flushedContracts && flushed.mergedContracts) {
+              skipNextContractEffectSyncRef.current = true;
+              setContracts(flushed.mergedContracts);
+              saveStoredData('contracts', flushed.mergedContracts);
+            }
           }
 
           // 1. Tự động kéo contracts mới nhất và gộp
@@ -1364,14 +1463,33 @@ export default function App() {
       }
     };
 
+    const handleOnline = async () => {
+      if (!isSupabaseConfigured || !hasPendingSupabaseSync()) return;
+      try {
+        const flushed = await flushPendingSupabaseSyncs({
+          contracts: contractsRef.current,
+          customers: customersRef.current,
+          cameras: camerasRef.current
+        });
+        if (flushed.flushedContracts && flushed.mergedContracts) {
+          skipNextContractEffectSyncRef.current = true;
+          setContracts(flushed.mergedContracts);
+          saveStoredData('contracts', flushed.mergedContracts);
+          addToast('Đã đồng bộ đơn hàng lên Supabase', 'success', 'Các đơn tạo lúc mất mạng đã được đồng bộ tự động.');
+        }
+      } catch (_) {}
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('online', handleOnline);
 
     return () => {
       if (brandChannel) brandChannel.close();
       if (profileChannel) profileChannel.close();
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('online', handleOnline);
     };
   }, []);
 
@@ -1534,10 +1652,16 @@ export default function App() {
     addToast('Đang đồng bộ Cloud...', 'info', 'Đang kết nối và kéo dữ liệu mới nhất từ máy chủ.');
 
     try {
-      // 1. Tải danh sách đơn đã xóa (Tombstones)
-      const cloudDeleted = await fetchDataFromFirestore('deleted_contracts_store').catch(() => null);
-      if (cloudDeleted && Array.isArray(cloudDeleted) && cloudDeleted.length > 0) {
-        addDeletedContractIds(cloudDeleted);
+      // 1. Tải danh sách đơn đã xóa (Tombstones từ cả Firestore & Supabase)
+      const [cloudDeletedFs, cloudDeletedSb] = await Promise.all([
+        fetchDataFromFirestore('deleted_contracts_store').catch(() => null),
+        isSupabaseConfigured ? fetchDeletedIdsFromSupabase().catch(() => null) : Promise.resolve(null)
+      ]);
+      if (cloudDeletedFs && Array.isArray(cloudDeletedFs) && cloudDeletedFs.length > 0) {
+        addDeletedContractIds(cloudDeletedFs);
+      }
+      if (cloudDeletedSb && Array.isArray(cloudDeletedSb) && cloudDeletedSb.length > 0) {
+        addDeletedContractIds(cloudDeletedSb);
       }
 
       // 2. Kéo contracts
@@ -1545,14 +1669,16 @@ export default function App() {
         ? await fetchFromSupabase('contracts').catch(() => null)
         : await fetchFullContractsFromFirestore().catch(() => null);
 
-      let mergedCount = contracts.length;
-      let activeContracts = contracts.filter(c => !isMockContract(c));
+      let mergedCount = contractsRef.current.length;
+      let activeContracts = contractsRef.current.filter(c => !isMockContract(c));
       if (cloudContracts && Array.isArray(cloudContracts) && cloudContracts.length > 0) {
         const rawContracts = (cloudContracts as RentalContract[])
           .map(c => ({ ...c, note: cleanSystemNote(c.note) }))
           .filter(c => !isMockContract(c));
-        const { merged } = mergeContracts(contracts, rawContracts);
+        const { merged } = mergeContracts(contractsRef.current, rawContracts);
+        skipNextContractEffectSyncRef.current = true;
         setContracts(merged);
+        contractsRef.current = merged;
         saveStoredData('contracts', merged);
         mergedCount = merged.length;
         activeContracts = merged;
@@ -1597,7 +1723,19 @@ export default function App() {
         if (cloudBrand.accountSectionTitle !== undefined) setAccountSectionTitle(cloudBrand.accountSectionTitle);
       }
 
-      // 6. Gửi bản mới nhất đã lọc sạch lên Cloud để bảo đảm 2 chiều
+      // 6. Gửi bản mới nhất đã lọc sạch lên Cloud (Supabase + Firestore) để bảo đảm 2 chiều
+      if (isSupabaseConfigured) {
+        const sbRes = await safeSyncContractsToSupabase(activeContracts);
+        if (sbRes.success && sbRes.mergedContracts) {
+          skipNextContractEffectSyncRef.current = true;
+          setContracts(sbRes.mergedContracts);
+          contractsRef.current = sbRes.mergedContracts;
+          saveStoredData('contracts', sbRes.mergedContracts);
+          mergedCount = sbRes.mergedContracts.length;
+          activeContracts = sbRes.mergedContracts;
+        }
+        await syncDeletedIdsToSupabase(Array.from(getDeletedContractIds())).catch(() => null);
+      }
       await forceSyncContractsToFirestore(activeContracts);
       if (cameras.length > 0) await syncDataToFirestore('cameras_store', cameras);
 
@@ -1626,29 +1764,44 @@ export default function App() {
     // 0. Gỡ bỏ ID và mã khỏi tombstone (phòng trường hợp mã này từng bị đánh dấu xóa trước đó)
     removeDeletedContractIds([contractToAdd.id, contractToAdd.contractCode]);
 
-    if (contracts.some(c => c.contractCode === newContract.contractCode)) {
-      const safeCode = generateNextContractCode(contracts, newContract.startDate);
+    const currentContracts = contractsRef.current;
+    if (currentContracts.some(c => c.contractCode === newContract.contractCode)) {
+      const safeCode = generateNextContractCode(currentContracts, newContract.startDate);
       console.warn(`[Conflict-Guard] Mã ${newContract.contractCode} đã tồn tại! Tự động cấp mã mới: ${safeCode}`);
       contractToAdd = { ...contractToAdd, contractCode: safeCode };
       removeDeletedContractIds([safeCode]);
     }
 
-    // 1. Cập nhật state local ngay lập tức và lưu vào localStorage (BẢO ĐẢM 100% ĐƯỢC THÊM)
-    let nextContracts: RentalContract[] = [];
-    setContracts(prev => {
-      const withoutSameId = prev.filter(c => c.id !== contractToAdd.id);
-      const combined = [contractToAdd, ...withoutSameId];
-      const { deduplicated } = deduplicateContracts(combined);
-      nextContracts = deduplicated;
-      saveStoredData('contracts', deduplicated);
-      return deduplicated;
-    });
+    // 1. Tính toán đồng bộ danh sách tiếp theo trước khi setContracts (tránh React batching làm rỗng nextContracts)
+    const withoutSameId = currentContracts.filter(c => c.id !== contractToAdd.id);
+    const combined = [contractToAdd, ...withoutSameId];
+    const { deduplicated: nextContracts } = deduplicateContracts(combined);
 
-    // 2. Đồng bộ AN TOÀN TUYỆT ĐỐI lên Cloud Store (Merge-before-write, chống ghi đè)
+    contractsRef.current = nextContracts;
+    skipNextContractEffectSyncRef.current = true;
+    saveStoredData('contracts', nextContracts);
+    setContracts(nextContracts);
+
+    // 2. Đồng bộ AN TOÀN TUYỆT ĐỐI lên Cloud Store (Merge-before-write + CAS, chống ghi đè)
     if (isSupabaseConfigured) {
-      safeSyncContractsToSupabase(nextContracts).catch(err => {
-        console.warn('[Supabase Sync Error]', err);
-      });
+      safeSyncContractsToSupabase(nextContracts)
+        .then(res => {
+          if (!res.success) {
+            addToast(
+              'Chưa đồng bộ được lên Supabase',
+              'warning',
+              'Đơn đã lưu trên máy này và sẽ tự động đồng bộ lại khi có mạng ổn định.'
+            );
+          } else if (res.mergedContracts && res.mergedContracts.length !== nextContracts.length) {
+            skipNextContractEffectSyncRef.current = true;
+            contractsRef.current = res.mergedContracts;
+            saveStoredData('contracts', res.mergedContracts);
+            setContracts(res.mergedContracts);
+          }
+        })
+        .catch(err => {
+          console.warn('[Supabase Sync Error]', err);
+        });
     }
     safeSyncContractsToFirestore(nextContracts).catch(err => {
       console.warn('[Firestore Sync Error]', err);
@@ -1766,13 +1919,11 @@ export default function App() {
       }
     }
 
-    let nextContracts: RentalContract[] = [];
-    setContracts(prev => {
-      const next = prev.map(c => c.id === contractToSave.id ? contractToSave : c);
-      nextContracts = next;
-      saveStoredData('contracts', next);
-      return next;
-    });
+    const nextContracts = contractsRef.current.map(c => c.id === contractToSave.id ? contractToSave : c);
+    contractsRef.current = nextContracts;
+    skipNextContractEffectSyncRef.current = true;
+    saveStoredData('contracts', nextContracts);
+    setContracts(nextContracts);
 
     // Cập nhật trạng thái máy tương ứng
     setCameras(prevCams =>
@@ -1874,67 +2025,67 @@ export default function App() {
     }
 
     const nowIso = new Date().toISOString();
-    let updatedContractsList: RentalContract[] = [];
     let updatedTarget: RentalContract | null = null;
+    const prevContracts = contractsRef.current;
 
-    setContracts(prev => {
-      const next = prev.map(c => {
-        if (c.id === id) {
-          let finalPaidAmount = c.paidAmount;
+    const updatedContractsList = prevContracts.map(c => {
+      if (c.id === id) {
+        let finalPaidAmount = c.paidAmount;
 
-          if (status === 'Active') {
-            finalPaidAmount = c.totalPrice;
-          } else if (paidAmount !== undefined) {
-            finalPaidAmount = paidAmount;
-          } else if (status === 'Completed') {
-            finalPaidAmount = (c.totalPrice || 0) + (c.extraFee || 0);
-          }
-
-          const updatedContract: RentalContract = {
-            ...c,
-            status,
-            note: note !== undefined ? note : cleanSystemNote(c.note),
-            paidAmount: finalPaidAmount,
-            updatedAt: nowIso
-          };
-          updatedTarget = updatedContract;
-
-          // Adjust camera statuses based on contract transition
-          if (status === 'Completed' || status === 'Cancelled' || status === 'Pending') {
-            setCameras(prevCams =>
-              prevCams.map(cam => {
-                const wasRented = c.items.some(i => i.cameraId === cam.id);
-                if (wasRented) {
-                  const stillRented = prev.some(
-                    ct => ct.id !== c.id && (ct.status === 'Active' || ct.status === 'Overdue') && ct.items.some(i => i.cameraId === cam.id)
-                  );
-                  if (!stillRented) {
-                    return { ...cam, status: 'Available' as const };
-                  }
-                }
-                return cam;
-              })
-            );
-          } else if (status === 'Active') {
-            setCameras(prevCams =>
-              prevCams.map(cam => {
-                const isRented = c.items.some(i => i.cameraId === cam.id);
-                if (isRented) {
-                  return { ...cam, status: 'Rented' as const };
-                }
-                return cam;
-              })
-            );
-          }
-
-          return updatedContract;
+        if (status === 'Active') {
+          finalPaidAmount = c.totalPrice;
+        } else if (paidAmount !== undefined) {
+          finalPaidAmount = paidAmount;
+        } else if (status === 'Completed') {
+          finalPaidAmount = (c.totalPrice || 0) + (c.extraFee || 0);
         }
-        return c;
-      });
-      updatedContractsList = next;
-      saveStoredData('contracts', next);
-      return next;
+
+        const updatedContract: RentalContract = {
+          ...c,
+          status,
+          note: note !== undefined ? note : cleanSystemNote(c.note),
+          paidAmount: finalPaidAmount,
+          updatedAt: nowIso
+        };
+        updatedTarget = updatedContract;
+
+        // Adjust camera statuses based on contract transition
+        if (status === 'Completed' || status === 'Cancelled' || status === 'Pending') {
+          setCameras(prevCams =>
+            prevCams.map(cam => {
+              const wasRented = c.items.some(i => i.cameraId === cam.id);
+              if (wasRented) {
+                const stillRented = prevContracts.some(
+                  ct => ct.id !== c.id && (ct.status === 'Active' || ct.status === 'Overdue') && ct.items.some(i => i.cameraId === cam.id)
+                );
+                if (!stillRented) {
+                  return { ...cam, status: 'Available' as const };
+                }
+              }
+              return cam;
+            })
+          );
+        } else if (status === 'Active') {
+          setCameras(prevCams =>
+            prevCams.map(cam => {
+              const isRented = c.items.some(i => i.cameraId === cam.id);
+              if (isRented) {
+                return { ...cam, status: 'Rented' as const };
+              }
+              return cam;
+            })
+          );
+        }
+
+        return updatedContract;
+      }
+      return c;
     });
+
+    contractsRef.current = updatedContractsList;
+    skipNextContractEffectSyncRef.current = true;
+    saveStoredData('contracts', updatedContractsList);
+    setContracts(updatedContractsList);
 
     if (updatedTarget) {
       if (isSupabaseConfigured) {
@@ -1957,18 +2108,16 @@ export default function App() {
 
   const handleUpdateContractNote = (id: string, note: string) => {
     const nowIso = new Date().toISOString();
-    let nextList: RentalContract[] = [];
-    setContracts(prev => {
-      const next = prev.map(c => {
-        if (c.id === id) {
-          return { ...c, note, updatedAt: nowIso };
-        }
-        return c;
-      });
-      nextList = next;
-      saveStoredData('contracts', next);
-      return next;
+    const nextList = contractsRef.current.map(c => {
+      if (c.id === id) {
+        return { ...c, note, updatedAt: nowIso };
+      }
+      return c;
     });
+    contractsRef.current = nextList;
+    skipNextContractEffectSyncRef.current = true;
+    saveStoredData('contracts', nextList);
+    setContracts(nextList);
     if (nextList.length > 0) {
       safeSyncContractsToFirestore(nextList).catch(() => {});
       if (isSupabaseConfigured) safeSyncContractsToSupabase(nextList).catch(() => {});
@@ -1983,18 +2132,16 @@ export default function App() {
     customerDocNote: string
   ) => {
     const nowIso = new Date().toISOString();
-    let nextList: RentalContract[] = [];
-    setContracts(prev => {
-      const next = prev.map(c => {
-        if (c.id === id) {
-          return { ...c, customerName, customerPhone, customerDocType, customerDocNote, updatedAt: nowIso };
-        }
-        return c;
-      });
-      nextList = next;
-      saveStoredData('contracts', next);
-      return next;
+    const nextList = contractsRef.current.map(c => {
+      if (c.id === id) {
+        return { ...c, customerName, customerPhone, customerDocType, customerDocNote, updatedAt: nowIso };
+      }
+      return c;
     });
+    contractsRef.current = nextList;
+    skipNextContractEffectSyncRef.current = true;
+    saveStoredData('contracts', nextList);
+    setContracts(nextList);
     if (nextList.length > 0) {
       safeSyncContractsToFirestore(nextList).catch(() => {});
       if (isSupabaseConfigured) safeSyncContractsToSupabase(nextList).catch(() => {});
@@ -2053,13 +2200,15 @@ export default function App() {
       await syncDataToFirestore('deleted_contracts_store', Array.from(getDeletedContractIds()));
 
       // 2. Xóa khỏi danh sách và lưu vào LocalStorage
-      const updatedContracts = contracts.filter(c => c.id !== id);
+      const updatedContracts = contractsRef.current.filter(c => c.id !== id);
+      contractsRef.current = updatedContracts;
+      skipNextContractEffectSyncRef.current = true;
       setContracts(updatedContracts);
       saveStoredData('contracts', updatedContracts);
 
-      // 3. Ghi đè trực tiếp danh sách đã xóa lên Cloud để không bao giờ bị khôi phục lại
+      // 3. Đồng bộ xóa an toàn lên Cloud (lưu tombstones + lọc, giữ nguyên đơn mới từ thiết bị khác)
       if (isSupabaseConfigured) {
-        syncToSupabase('contracts', updatedContracts).catch(err => {
+        safeDeleteContractsOnSupabase(updatedContracts, [contractToDelete.id]).catch(err => {
           console.warn('[Supabase Delete Sync] Error:', err);
         });
       }
@@ -2158,13 +2307,15 @@ export default function App() {
       await syncDataToFirestore('deleted_contracts_store', Array.from(getDeletedContractIds()));
 
       // 2. Xóa khỏi danh sách và lưu vào LocalStorage
-      const updatedContracts = contracts.filter(c => !idSet.has(c.id));
+      const updatedContracts = contractsRef.current.filter(c => !idSet.has(c.id));
+      contractsRef.current = updatedContracts;
+      skipNextContractEffectSyncRef.current = true;
       setContracts(updatedContracts);
       saveStoredData('contracts', updatedContracts);
 
-      // 3. Ghi đè trực tiếp danh sách đã xóa lên Cloud để chống khôi phục lại
+      // 3. Đồng bộ xóa an toàn lên Cloud (lưu tombstones + lọc, giữ nguyên đơn mới từ thiết bị khác)
       if (isSupabaseConfigured) {
-        syncToSupabase('contracts', updatedContracts).catch(err => {
+        safeDeleteContractsOnSupabase(updatedContracts, contractsToDelete.map(c => c.id)).catch(err => {
           console.warn('[Supabase Bulk Delete Sync] Error:', err);
         });
       }

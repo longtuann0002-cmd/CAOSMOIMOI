@@ -41,3 +41,17 @@ CREATE POLICY "Allow public delete"
 ON camlease_store 
 FOR DELETE 
 USING (true);
+
+-- 4. Enable Supabase Realtime for camlease_store (required for instant PC <-> Mobile sync)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime'
+      AND schemaname = 'public'
+      AND tablename = 'camlease_store'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE camlease_store;
+  END IF;
+END $$;
