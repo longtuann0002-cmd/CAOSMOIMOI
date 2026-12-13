@@ -29,6 +29,10 @@ const PENDING_SYNC_KEY = 'camlease_pending_supabase_sync';
 // Per-key in-flight mutex to serialize read-modify-write operations on this device
 const keyLocks = new Map<string, Promise<any>>();
 
+// Track last seen updated_at & last synced JSON per key to avoid redundant Egress
+const lastSeenUpdatedAt = new Map<string, string>();
+const lastSyncedSerialized = new Map<string, string>();
+
 function runWithKeyLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const prev = keyLocks.get(key) || Promise.resolve();
   const next = prev.then(fn, fn);
@@ -86,13 +90,19 @@ export function hasPendingSupabaseSync(key?: string): boolean {
 export async function syncToSupabase(key: string, data: any): Promise<boolean> {
   if (!supabase) return false;
   try {
+    const serialized = JSON.stringify(data);
+    if (lastSyncedSerialized.get(key) === serialized) {
+      return true;
+    }
+
+    const updatedAt = new Date().toISOString();
     const { error } = await supabase
       .from('camlease_store')
       .upsert(
         { 
           key, 
-          value: JSON.stringify(data), 
-          updated_at: new Date().toISOString() 
+          value: serialized, 
+          updated_at: updatedAt 
         }, 
         { onConflict: 'key' }
       );
@@ -101,6 +111,8 @@ export async function syncToSupabase(key: string, data: any): Promise<boolean> {
       console.warn(`[Supabase] Sync failed for "${key}":`, error.message);
       return false;
     }
+    lastSyncedSerialized.set(key, serialized);
+    lastSeenUpdatedAt.set(key, updatedAt);
     clearPendingSync(key);
     return true;
   } catch (err) {
@@ -119,7 +131,7 @@ export async function fetchFromSupabase(key: string): Promise<any | null> {
   try {
     const { data, error } = await supabase
       .from('camlease_store')
-      .select('value')
+      .select('value, updated_at')
       .eq('key', key)
       .maybeSingle(); // Prevents throwing 406 on no records found
     
@@ -129,12 +141,59 @@ export async function fetchFromSupabase(key: string): Promise<any | null> {
     }
     
     if (data && data.value) {
+      if (data.updated_at) lastSeenUpdatedAt.set(key, data.updated_at);
+      lastSyncedSerialized.set(key, data.value);
       return JSON.parse(data.value);
     }
   } catch (err) {
     console.error(`[Supabase] Exception fetching "${key}":`, err);
   }
   return null;
+}
+
+/**
+ * Chỉ tải `value` khi `updated_at` trên Supabase thực sự mới hơn lần cuối đã đọc.
+ * Giúp giảm mạnh Egress khi chuyển tab / mở lại app trên điện thoại.
+ */
+export async function fetchFromSupabaseIfChanged(
+  key: string
+): Promise<{ changed: boolean; data: any | null }> {
+  if (!supabase) return { changed: false, data: null };
+  try {
+    const knownUpdatedAt = lastSeenUpdatedAt.get(key);
+    const { data: meta, error: metaErr } = await supabase
+      .from('camlease_store')
+      .select('updated_at')
+      .eq('key', key)
+      .maybeSingle();
+
+    if (metaErr || !meta) {
+      return { changed: false, data: null };
+    }
+
+    if (knownUpdatedAt && meta.updated_at === knownUpdatedAt) {
+      return { changed: false, data: null };
+    }
+
+    const parsed = await fetchFromSupabase(key);
+    return { changed: parsed !== null, data: parsed };
+  } catch (err) {
+    console.warn(`[Supabase] fetchFromSupabaseIfChanged failed for "${key}":`, err);
+    return { changed: false, data: null };
+  }
+}
+
+export async function deleteKeyFromSupabase(key: string): Promise<boolean> {
+  if (!supabase) return false;
+  try {
+    const { error } = await supabase.from('camlease_store').delete().eq('key', key);
+    if (error) return false;
+    lastSeenUpdatedAt.delete(key);
+    lastSyncedSerialized.delete(key);
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 async function fetchRowWithVersion(
@@ -250,10 +309,10 @@ export async function safeSyncContractsToSupabase(
     let latestMerged = contracts;
 
     try {
-      // Kéo tombstones từ Supabase để không bao giờ ghi đè khôi phục đơn thiết bị khác vừa xóa
-      const cloudDeleted = await fetchDeletedIdsFromSupabase();
-      if (cloudDeleted && cloudDeleted.length > 0) {
-        addDeletedContractIds(cloudDeleted);
+      // Kéo tombstones từ Supabase CHỈ KHI có thay đổi (tiết kiệm Egress)
+      const deletedCheck = await fetchFromSupabaseIfChanged('deleted_contracts');
+      if (deletedCheck.changed && Array.isArray(deletedCheck.data) && deletedCheck.data.length > 0) {
+        addDeletedContractIds(deletedCheck.data);
       }
       const deletedSet = getDeletedContractIds();
 
@@ -298,6 +357,8 @@ export async function safeSyncContractsToSupabase(
             return { success: false, mergedContracts: latestMerged };
           }
 
+          lastSeenUpdatedAt.set('contracts', nextUpdatedAt);
+          lastSyncedSerialized.set('contracts', serialized);
           clearPendingSync('contracts');
           return { success: true, mergedContracts: finalContracts };
         }
@@ -320,6 +381,8 @@ export async function safeSyncContractsToSupabase(
         }
 
         if (updatedRows && updatedRows.length > 0) {
+          lastSeenUpdatedAt.set('contracts', nextUpdatedAt);
+          lastSyncedSerialized.set('contracts', serialized);
           clearPendingSync('contracts');
           return { success: true, mergedContracts: finalContracts };
         }
@@ -554,6 +617,8 @@ export function subscribeToSupabaseChanges(
         (payload: any) => {
           const newRow = payload?.new;
           if (newRow && newRow.key && newRow.value) {
+            if (newRow.updated_at) lastSeenUpdatedAt.set(newRow.key, newRow.updated_at);
+            lastSyncedSerialized.set(newRow.key, newRow.value);
             try {
               const parsed = JSON.parse(newRow.value);
               onUpdate(newRow.key, parsed);
