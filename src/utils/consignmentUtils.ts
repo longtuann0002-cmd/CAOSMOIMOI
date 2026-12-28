@@ -185,12 +185,11 @@ export function calculateContractOwnerSplit(
     const ownerName = (item.ownerName ?? cam?.ownerName ?? 'Chủ máy ký gửi').trim() || 'Chủ máy ký gửi';
     const ownerPhone = (item.ownerPhone ?? cam?.ownerPhone ?? '').trim();
 
-    // Nếu chia cố định theo đơn: trả đúng số tiền cố định (tối đa bằng thực thu món đó để không âm doanh thu tiệm khi mới cọc)
-    const rawPayout =
+    // Nếu chia cố định theo đơn: trả đúng số tiền cố định (cho phép âm phần tiệm giữ nếu chấp nhận thuê lỗ)
+    const ownerPayout =
       shareType === 'Fixed'
         ? Math.round(fixedAmt * (item.quantity || 1))
         : Math.round((allocatedRevenue * sharePct) / 100);
-    const ownerPayout = shareType === 'Fixed' ? Math.min(rawPayout, allocatedRevenue) : rawPayout;
     const shopNet = allocatedRevenue - ownerPayout;
     ownerPayoutTotal += ownerPayout;
 
