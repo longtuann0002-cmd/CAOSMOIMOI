@@ -1943,6 +1943,51 @@ export default function App() {
     );
   };
 
+  // Cập nhật số tiền trả chủ máy / thuê ngoài cho 1 món cụ thể trên đơn hàng
+  const handleUpdateConsignmentItemPayout = (contractId: string, cameraId: string, fixedAmount: number) => {
+    const cleanAmount = Math.max(0, Math.round(fixedAmount || 0));
+    const nowIso = new Date().toISOString();
+    const camMap = new Map<string, Camera>();
+    camerasRef.current.forEach(c => { if (c && c.id) camMap.set(c.id, c); });
+
+    const nextContracts = contractsRef.current.map(c => {
+      if (c.id !== contractId) return c;
+      const updatedItems = (c.items || []).map(item => {
+        if (item.cameraId !== cameraId) return item;
+        const cam = camMap.get(item.cameraId);
+        return {
+          ...item,
+          ownershipType: 'Consigned' as const,
+          ownerName: item.ownerName ?? cam?.ownerName ?? 'Chủ máy ký gửi',
+          ownerPhone: item.ownerPhone ?? cam?.ownerPhone ?? '',
+          ownerShareType: 'Fixed' as const,
+          ownerFixedAmount: cleanAmount
+        };
+      });
+      return {
+        ...c,
+        items: updatedItems,
+        updatedAt: nowIso
+      };
+    });
+
+    contractsRef.current = nextContracts;
+    skipNextContractEffectSyncRef.current = true;
+    saveStoredData('contracts', nextContracts);
+    setContracts(nextContracts);
+
+    if (isSupabaseConfigured) {
+      safeSyncContractsToSupabase(nextContracts).catch(() => {});
+    }
+    safeSyncContractsToFirestore(nextContracts).catch(() => {});
+
+    addToast(
+      'Đã cập nhật tiền trả chủ máy',
+      'success',
+      `Đã lưu mức ${cleanAmount.toLocaleString('vi-VN')}đ cho đơn hàng.`
+    );
+  };
+
   const handleUpdateContractStatus = (id: string, status: ContractStatus, note?: string, paidAmount?: number) => {
     const targetContract = contracts.find(c => c.id === id);
     let label: string = status;
@@ -3735,6 +3780,7 @@ export default function App() {
                     expenses={expenses}
                     cameras={cameras}
                     onMarkOwnerSettled={handleMarkOwnerSettled}
+                    onUpdateConsignmentItemPayout={handleUpdateConsignmentItemPayout}
                   />
                 ) : (
                   <div className="bg-white rounded-2xl p-8 text-center border border-gray-150 shadow-xs">

@@ -20,13 +20,15 @@ interface RevenueDashboardProps {
   expenses: Expense[];
   cameras: Camera[];
   onMarkOwnerSettled?: (contractIds: string[], settled: boolean) => void;
+  onUpdateConsignmentItemPayout?: (contractId: string, cameraId: string, fixedAmount: number) => void;
 }
 
 export default function RevenueDashboard({
   contracts,
   expenses,
   cameras,
-  onMarkOwnerSettled
+  onMarkOwnerSettled,
+  onUpdateConsignmentItemPayout
 }: RevenueDashboardProps) {
   // Extract all available years from contracts & expenses + current real-time year
   const availableYears = useMemo(() => {
@@ -511,6 +513,8 @@ export default function RevenueDashboard({
 
   const [expandedOwnerKey, setExpandedOwnerKey] = useState<string | null>(null);
   const [copiedOwnerKey, setCopiedOwnerKey] = useState<string | null>(null);
+  const [editingLineKey, setEditingLineKey] = useState<string | null>(null);
+  const [editingLineAmount, setEditingLineAmount] = useState<string>('');
 
   const handleCopyOwnerStatement = (group: ReturnType<typeof buildConsignmentOwnerGroups>[number]) => {
     const linesText = group.lines
@@ -1749,7 +1753,64 @@ export default function RevenueDashboard({
                                   ? `${line.ownerFixedAmount.toLocaleString('vi-VN')}đ/đơn`
                                   : `${line.ownerSharePercent}%`}
                               </td>
-                              <td className="py-2 px-3 text-right font-mono font-black text-violet-700">{line.ownerPayout.toLocaleString('vi-VN')}đ</td>
+                              <td className="py-2 px-3 text-right font-mono font-black text-violet-700">
+                                {(() => {
+                                  const rowKey = `${line.contractId}::${line.cameraId}::${i}`;
+                                  if (editingLineKey === rowKey && onUpdateConsignmentItemPayout) {
+                                    return (
+                                      <form
+                                        onSubmit={(e) => {
+                                          e.preventDefault();
+                                          const rawNum = parseInt(editingLineAmount.replace(/\D/g, ''), 10);
+                                          onUpdateConsignmentItemPayout(
+                                            line.contractId,
+                                            line.cameraId,
+                                            isNaN(rawNum) ? 0 : rawNum
+                                          );
+                                          setEditingLineKey(null);
+                                        }}
+                                        className="inline-flex items-center justify-end gap-1"
+                                      >
+                                        <input
+                                          type="text"
+                                          inputMode="numeric"
+                                          autoFocus
+                                          value={editingLineAmount}
+                                          onChange={(e) => setEditingLineAmount(e.target.value.replace(/\D/g, ''))}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Escape') setEditingLineKey(null);
+                                          }}
+                                          onFocus={(e) => e.target.select()}
+                                          className="w-24 text-right px-1.5 py-0.5 text-xs font-mono font-bold border border-violet-400 rounded bg-violet-50 text-violet-900 focus:outline-none focus:ring-1 focus:ring-violet-500"
+                                          placeholder="0"
+                                        />
+                                        <button
+                                          type="submit"
+                                          className="px-1.5 py-0.5 rounded bg-violet-600 text-white text-[10px] font-bold hover:bg-violet-700 cursor-pointer"
+                                        >
+                                          Lưu
+                                        </button>
+                                      </form>
+                                    );
+                                  }
+                                  return onUpdateConsignmentItemPayout ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingLineKey(rowKey);
+                                        setEditingLineAmount(String(line.ownerShareType === 'Fixed' ? line.ownerFixedAmount : line.ownerPayout));
+                                      }}
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-violet-50 border border-transparent hover:border-violet-200 transition cursor-pointer"
+                                      title="Bấm để sửa số tiền trả chủ máy / thuê ngoài riêng cho đơn này"
+                                    >
+                                      <span>{line.ownerPayout.toLocaleString('vi-VN')}đ</span>
+                                      <span className="text-[10px] text-violet-500 font-sans font-semibold">✎</span>
+                                    </button>
+                                  ) : (
+                                    <span>{line.ownerPayout.toLocaleString('vi-VN')}đ</span>
+                                  );
+                                })()}
+                              </td>
                               <td className="py-2 px-3 text-center">
                                 {onMarkOwnerSettled ? (
                                   <button

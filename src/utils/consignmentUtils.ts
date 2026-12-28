@@ -29,6 +29,7 @@ export interface ConsignmentLineItem {
   startDate: string;
   endDate: string;
   status: RentalContract['status'];
+  cameraId: string;
   cameraName: string;
   allocatedRevenue: number;
   ownerShareType: 'Percent' | 'Fixed';
@@ -279,6 +280,7 @@ export function buildConsignmentOwnerGroups(
         startDate: contract.startDate,
         endDate: contract.endDate,
         status: contract.status,
+        cameraId: item.cameraId,
         cameraName: item.cameraName,
         allocatedRevenue: item.allocatedRevenue,
         ownerShareType: item.ownerShareType,
