@@ -1448,7 +1448,7 @@ export default function EquipmentTracker({
                                 : 'text-gray-600 hover:bg-violet-50'
                             }`}
                           >
-                            Số tiền / đơn
+                            Cố định (0 tính ngày)
                           </button>
                         </div>
                       </div>
@@ -1456,7 +1456,7 @@ export default function EquipmentTracker({
                       {formState.ownerShareType === 'Fixed' ? (
                         <div>
                           <label className="block text-[11px] font-bold text-violet-900 mb-1">
-                            Số tiền trả chủ / đơn (VNĐ)
+                            Số tiền trả chủ (Không tính ngày)
                           </label>
                           <MoneyInput
                             value={formState.ownerFixedAmount || 0}

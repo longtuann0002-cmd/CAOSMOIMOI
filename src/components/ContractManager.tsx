@@ -644,6 +644,7 @@ export default function ContractManager({
     customerDocNote: '',
     selectedCameraIds: [] as string[],
     printCounts: {} as Record<string, number>,
+    customOwnerPayouts: {} as Record<string, number>,
     startDate: systemDate,
     endDate: systemDate,
     is6Hours: false,
@@ -1029,12 +1030,16 @@ export default function ContractManager({
         ? getPrintPrice(cam, prints!).totalPrice
         : (cam ? getCameraRateForDuration(cam, calculatedDays, newContractForm.is6Hours) : 0);
 
+      const customFixed = newContractForm.customOwnerPayouts?.[id];
+      const hasCustomFixed = cam?.ownershipType === 'Consigned' && customFixed !== undefined && customFixed >= 0;
+
       return {
         cameraId: id,
         cameraName: isPrinter ? `${cam?.name || 'Máy in ảnh'} (${prints} tấm)` : (cam?.name || 'Thiết bị'),
         dailyRate: rate,
         quantity: 1,
-        printCount: prints
+        printCount: prints,
+        ...(hasCustomFixed ? { ownerShareType: 'Fixed' as const, ownerFixedAmount: customFixed } : {})
       };
     });
 
@@ -1078,6 +1083,7 @@ export default function ContractManager({
       customerDocType: 'CCCD',
       customerDocNote: '',
       selectedCameraIds: [],
+      customOwnerPayouts: {},
       startDate: systemDate,
       endDate: systemDate,
       is6Hours: false,
@@ -4039,6 +4045,60 @@ export default function ContractManager({
                   />
                 </div>
               </div>
+
+              {/* Nhập số tiền trả chủ máy / thuê ngoài riêng cho đơn này (nếu có máy ký gửi) */}
+              {(() => {
+                const consignedCams = newContractForm.selectedCameraIds
+                  .map(id => cameras.find(c => c.id === id))
+                  .filter((c): c is Camera => Boolean(c && c.ownershipType === 'Consigned'));
+                if (consignedCams.length === 0) return null;
+                return (
+                  <div className="bg-violet-50/70 border border-violet-200 rounded-2xl p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-violet-950">
+                        Tiền trả chủ máy / Thuê ngoài (Không tính ngày)
+                      </span>
+                      <span className="text-[10px] text-violet-700 font-semibold">
+                        Tùy chỉnh riêng cho đơn này
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {consignedCams.map(cam => {
+                        const hasOverride = newContractForm.customOwnerPayouts?.[cam.id] !== undefined;
+                        const defaultVal =
+                          cam.ownerShareType === 'Fixed'
+                            ? (cam.ownerFixedAmount ?? 0)
+                            : 0;
+                        return (
+                          <div key={cam.id} className="bg-white border border-violet-200 rounded-xl p-2 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-gray-800 truncate">{cam.name}</div>
+                              <div className="text-[10px] text-violet-700 font-semibold truncate">
+                                {cam.ownerName || 'Chủ máy'} • {cam.ownerShareType === 'Fixed' ? `Mặc định ${(cam.ownerFixedAmount ?? 0).toLocaleString('vi-VN')}đ` : `Mặc định ${cam.ownerSharePercent ?? 70}%`}
+                              </div>
+                            </div>
+                            <div className="w-32 shrink-0">
+                              <MoneyInput
+                                value={hasOverride ? newContractForm.customOwnerPayouts[cam.id] : defaultVal}
+                                onChange={val => setNewContractForm(prev => ({
+                                  ...prev,
+                                  customOwnerPayouts: {
+                                    ...(prev.customOwnerPayouts || {}),
+                                    [cam.id]: val ?? 0
+                                  }
+                                }))}
+                                allowZero={true}
+                                placeholder="Nhập tiền"
+                                className="border border-violet-200 rounded-lg p-1.5 text-xs font-bold bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none text-gray-800"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Calculated price breakdown card */}
               {calculatedDays > 0 && calculatedTotal > 0 && (
