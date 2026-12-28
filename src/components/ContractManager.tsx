@@ -4063,16 +4063,16 @@ export default function ContractManager({
                   .filter((c): c is Camera => Boolean(c && c.ownershipType === 'Consigned'));
                 if (consignedCams.length === 0) return null;
                 return (
-                  <div className="bg-violet-50/70 border border-violet-200 rounded-2xl p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
+                  <div className="bg-violet-50/70 border border-violet-200 rounded-2xl p-3 sm:p-3.5 space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                       <span className="text-xs font-bold text-violet-950">
                         Tiền trả chủ máy / Thuê ngoài (Không tính ngày)
                       </span>
-                      <span className="text-[10px] text-violet-700 font-semibold">
+                      <span className="text-[11px] text-violet-700 font-semibold">
                         Tùy chỉnh riêng cho đơn này
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-2.5">
                       {consignedCams.map(cam => {
                         const hasOverride = newContractForm.customOwnerPayouts?.[cam.id] !== undefined;
                         const defaultVal =
@@ -4080,15 +4080,18 @@ export default function ContractManager({
                             ? (cam.ownerFixedAmount ?? 0)
                             : 0;
                         return (
-                          <div key={cam.id} className="bg-white border border-violet-200 rounded-xl p-2 space-y-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="text-xs font-bold text-gray-800 truncate">{cam.name}</div>
-                                <div className="text-[10px] text-violet-700 font-semibold truncate">
-                                  {cam.ownerName || 'Chủ máy'} • {cam.ownerShareType === 'Fixed' ? `Mặc định ${(cam.ownerFixedAmount ?? 0).toLocaleString('vi-VN')}đ` : `Mặc định ${cam.ownerSharePercent ?? 70}%`}
+                          <div key={cam.id} className="bg-white border border-violet-200/90 rounded-xl p-2.5 sm:p-3 space-y-2.5 shadow-3xs">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs sm:text-sm font-bold text-gray-900 break-words">{cam.name}</div>
+                                <div className="text-[11px] text-violet-700 font-semibold mt-0.5">
+                                  Mặc định: {cam.ownerName || 'Chủ máy'} • {cam.ownerShareType === 'Fixed' ? `${(cam.ownerFixedAmount ?? 0).toLocaleString('vi-VN')}đ/đơn` : `${cam.ownerSharePercent ?? 70}%`}
                                 </div>
                               </div>
-                              <div className="w-32 shrink-0">
+                              <div className="w-full sm:w-44 shrink-0">
+                                <label className="block text-[10px] font-bold text-violet-800 uppercase mb-1 sm:hidden">
+                                  Tiền trả chủ (VNĐ)
+                                </label>
                                 <MoneyInput
                                   value={hasOverride ? newContractForm.customOwnerPayouts[cam.id] : defaultVal}
                                   onChange={val => setNewContractForm(prev => ({
@@ -4100,37 +4103,47 @@ export default function ContractManager({
                                   }))}
                                   allowZero={true}
                                   placeholder="Tiền trả chủ"
-                                  className="border border-violet-200 rounded-lg p-1.5 text-xs font-bold bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none text-gray-800"
+                                  className="border border-violet-200 rounded-lg p-2 text-xs sm:text-sm font-bold bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none text-gray-800"
                                 />
                               </div>
                             </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                              <input
-                                type="text"
-                                value={newContractForm.customItemNames?.[cam.id] || ''}
-                                onChange={e => setNewContractForm(prev => ({
-                                  ...prev,
-                                  customItemNames: {
-                                    ...(prev.customItemNames || {}),
-                                    [cam.id]: e.target.value
-                                  }
-                                }))}
-                                placeholder={`Tên máy (mặc định: ${cam.name})`}
-                                className="w-full border border-violet-100 rounded-lg px-2 py-1 text-[11px] bg-violet-50/40 focus:bg-white focus:ring-1 focus:ring-violet-400 focus:outline-none text-gray-700"
-                              />
-                              <input
-                                type="text"
-                                value={newContractForm.customOwnerNames?.[cam.id] || ''}
-                                onChange={e => setNewContractForm(prev => ({
-                                  ...prev,
-                                  customOwnerNames: {
-                                    ...(prev.customOwnerNames || {}),
-                                    [cam.id]: e.target.value
-                                  }
-                                }))}
-                                placeholder={`Chủ máy (mặc định: ${cam.ownerName || 'Chủ máy'})`}
-                                className="w-full border border-violet-100 rounded-lg px-2 py-1 text-[11px] bg-violet-50/40 focus:bg-white focus:ring-1 focus:ring-violet-400 focus:outline-none text-gray-700"
-                              />
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-violet-100/80">
+                              <div>
+                                <label className="block text-[10px] font-bold text-gray-500 mb-1">
+                                  Tên máy thực tế trên đơn
+                                </label>
+                                <input
+                                  type="text"
+                                  value={newContractForm.customItemNames?.[cam.id] || ''}
+                                  onChange={e => setNewContractForm(prev => ({
+                                    ...prev,
+                                    customItemNames: {
+                                      ...(prev.customItemNames || {}),
+                                      [cam.id]: e.target.value
+                                    }
+                                  }))}
+                                  placeholder={`VD: ${cam.name}`}
+                                  className="w-full border border-violet-200/80 rounded-lg px-2.5 py-1.5 text-xs bg-violet-50/30 focus:bg-white focus:ring-1 focus:ring-violet-400 focus:outline-none text-gray-800"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-bold text-gray-500 mb-1">
+                                  Chủ máy / Nơi thuê ngoài
+                                </label>
+                                <input
+                                  type="text"
+                                  value={newContractForm.customOwnerNames?.[cam.id] || ''}
+                                  onChange={e => setNewContractForm(prev => ({
+                                    ...prev,
+                                    customOwnerNames: {
+                                      ...(prev.customOwnerNames || {}),
+                                      [cam.id]: e.target.value
+                                    }
+                                  }))}
+                                  placeholder={`VD: ${cam.ownerName || 'Chủ máy'}`}
+                                  className="w-full border border-violet-200/80 rounded-lg px-2.5 py-1.5 text-xs bg-violet-50/30 focus:bg-white focus:ring-1 focus:ring-violet-400 focus:outline-none text-gray-800"
+                                />
+                              </div>
                             </div>
                           </div>
                         );
