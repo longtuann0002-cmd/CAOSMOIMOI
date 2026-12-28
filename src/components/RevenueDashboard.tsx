@@ -63,11 +63,11 @@ export default function RevenueDashboard({
 
   // Selected Year for the long-term monthly chart and breakdown
   const [selectedYear, setSelectedYear] = useState<number>(initialYear);
-  // selectedMonth: null means "All months in selectedYear", 1..12 means specific month
-  const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
+  // selectedMonth: default to current month so monthly revenue is prioritized on open
+  const [selectedMonth, setSelectedMonth] = useState<number | null>(() => new Date().getMonth() + 1);
 
-  // Top timeframe filter state
-  const [timeframe, setTimeframe] = useState<string>('all');
+  // Top timeframe filter state (default to current month)
+  const [timeframe, setTimeframe] = useState<string>('this-month');
   const [customStart, setCustomStart] = useState<string>(`${selectedYear}-01-01`);
   const [customEnd, setCustomEnd] = useState<string>(`${selectedYear}-12-31`);
 

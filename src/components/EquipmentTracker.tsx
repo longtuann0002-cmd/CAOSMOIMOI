@@ -59,6 +59,25 @@ export default function EquipmentTracker({
   // Reordering & Drag-and-Drop states
   const [draggedCamId, setDraggedCamId] = useState<string | null>(null);
   const [dragOverCamId, setDragOverCamId] = useState<string | null>(null);
+  const [editingOrderCamId, setEditingOrderCamId] = useState<string | null>(null);
+  const [editingOrderValue, setEditingOrderValue] = useState<string>('');
+
+  const handleMoveCameraToPosition = (camId: string, targetPosition: number) => {
+    const currentIndex = cameras.findIndex(c => c.id === camId);
+    if (currentIndex === -1 || isNaN(targetPosition)) return;
+
+    const clampedPos = Math.min(cameras.length, Math.max(1, Math.round(targetPosition)));
+    const targetIndex = clampedPos - 1;
+    if (targetIndex === currentIndex) return;
+
+    const newCameras = [...cameras];
+    const [moved] = newCameras.splice(currentIndex, 1);
+    newCameras.splice(targetIndex, 0, moved);
+
+    if (onReorderCameras) {
+      onReorderCameras(newCameras);
+    }
+  };
 
   const handleMoveCamera = (camId: string, direction: 'left' | 'right') => {
     const currentIndex = cameras.findIndex(c => c.id === camId);
@@ -780,9 +799,55 @@ export default function EquipmentTracker({
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
                     </button>
-                    <span className="text-[10px] font-mono font-bold text-gray-600 px-1 select-none" title={`Vị trí thứ ${globalIndex + 1} trên tổng ${cameras.length} thiết bị`}>
-                      #{globalIndex + 1}
-                    </span>
+                    {editingOrderCamId === cam.id ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const parsed = parseInt(editingOrderValue, 10);
+                          if (!isNaN(parsed)) {
+                            handleMoveCameraToPosition(cam.id, parsed);
+                          }
+                          setEditingOrderCamId(null);
+                        }}
+                        className="inline-flex items-center"
+                      >
+                        <span className="text-[10px] font-mono font-bold text-orange-600 pl-1">#</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={cameras.length}
+                          autoFocus
+                          value={editingOrderValue}
+                          onChange={(e) => setEditingOrderValue(e.target.value)}
+                          onBlur={() => {
+                            const parsed = parseInt(editingOrderValue, 10);
+                            if (!isNaN(parsed)) {
+                              handleMoveCameraToPosition(cam.id, parsed);
+                            }
+                            setEditingOrderCamId(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              setEditingOrderCamId(null);
+                            }
+                          }}
+                          onFocus={(e) => e.target.select()}
+                          className="w-10 text-center text-[11px] font-mono font-bold text-orange-700 bg-orange-50 border border-orange-300 rounded px-0.5 py-0.5 focus:outline-none focus:ring-1 focus:ring-orange-500"
+                        />
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingOrderCamId(cam.id);
+                          setEditingOrderValue(String(globalIndex + 1));
+                        }}
+                        className="text-[10px] font-mono font-bold text-gray-600 hover:text-orange-600 hover:bg-orange-50 rounded px-1.5 py-0.5 cursor-pointer transition"
+                        title={`Bấm để nhập số vị trí (1 - ${cameras.length})`}
+                      >
+                        #{globalIndex + 1}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleMoveCamera(cam.id, 'right')}

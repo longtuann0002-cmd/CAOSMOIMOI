@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { RentalContract, Camera, ContractStatus } from '../types';
 import { formatDMY } from '../utils/dateUtils';
@@ -76,6 +76,7 @@ export default function NotificationCenter({
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmHandoverId, setConfirmHandoverId] = useState<string | null>(null);
   const [confirmReturnId, setConfirmReturnId] = useState<string | null>(null);
+  const dateInputRef = useRef<HTMLInputElement>(null);
 
   // Push Notification state
   const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>('default');
@@ -462,18 +463,36 @@ export default function NotificationCenter({
                   {/* Controls row: Date selector & Settings button */}
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-100">
                     {/* System Today Selector widget - formatted as DD/MM/YYYY */}
-                    <div className="relative flex items-center gap-1.5 bg-gray-50 hover:bg-gray-100 px-2.5 py-1 sm:py-1.5 rounded-lg border border-gray-200 text-slate-700 transition shrink-0 cursor-pointer">
+                    <div
+                      onClick={() => {
+                        const input = dateInputRef.current;
+                        if (!input) return;
+                        try {
+                          if (typeof (input as any).showPicker === 'function') {
+                            (input as any).showPicker();
+                          } else {
+                            input.focus();
+                            input.click();
+                          }
+                        } catch (_) {
+                          input.focus();
+                        }
+                      }}
+                      className="relative flex items-center gap-1.5 bg-gray-50 hover:bg-gray-100 px-2.5 py-1 sm:py-1.5 rounded-lg border border-gray-200 text-slate-700 transition shrink-0 cursor-pointer"
+                      title="Thay đổi ngày hiện tại để kiểm tra thông báo nhắc nhở ngày khác"
+                    >
                       <Calendar className="w-3.5 h-3.5 text-orange-500 shrink-0" />
                       <span className="text-[11px] text-gray-500 font-medium shrink-0">Ngày:</span>
                       <span className="text-xs text-gray-800 font-bold tracking-tight">
                         {formatDMY(systemDate)}
                       </span>
                       <input
+                        ref={dateInputRef}
                         type="date"
                         value={systemDate}
                         onChange={(e) => setSystemDate(e.target.value)}
-                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                        title="Thay đổi ngày hiện tại để kiểm tra thông báo nhắc nhở ngày khác"
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 pointer-events-none"
+                        tabIndex={-1}
                       />
                     </div>
 
@@ -724,8 +743,19 @@ export default function NotificationCenter({
                             )}
                             
                             {item.type === 'upcoming' && (
-                              <div className="text-[11px] text-amber-700 bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-200 font-semibold flex items-center gap-1.5 w-full sm:w-auto">
-                                <Clock className="w-3.5 h-3.5 shrink-0 text-amber-550 animate-pulse" /> Sắp đến hạn thuê ngày mai - Hãy sạc pin & chuẩn bị sẵn sàng thiết bị!
+                              <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
+                                <div className="text-[11px] text-amber-700 bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-200 font-semibold flex items-center gap-1.5 w-full sm:w-auto">
+                                  <Clock className="w-3.5 h-3.5 shrink-0 text-amber-550 animate-pulse" /> Sắp đến hạn thuê ngày mai - Hãy sạc pin & chuẩn bị sẵn sàng thiết bị!
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleConfirmHandover(c.id)}
+                                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold rounded-lg transition cursor-pointer shrink-0"
+                                  title="Dùng khi khách qua lấy máy sớm trước ngày hẹn"
+                                >
+                                  <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+                                  Giao sớm (Đã giao máy)
+                                </button>
                               </div>
                             )}
 
@@ -755,9 +785,22 @@ export default function NotificationCenter({
                   <h3 className="font-bold text-lg text-gray-900 font-display">Bàn giao thiết bị thuê</h3>
                 </div>
                 
-                <p className="text-sm text-gray-650 leading-relaxed">
-                  Xác nhận bàn giao thiết bị và kích hoạt hợp đồng <strong>{contracts.find(c => c.id === confirmHandoverId)?.contractCode}</strong> sang trạng thái <strong>ĐANG THUÊ (Active)</strong>?
-                </p>
+                {(() => {
+                  const target = contracts.find(c => c.id === confirmHandoverId);
+                  const isEarly = target?.startDate && target.startDate > systemDate;
+                  return (
+                    <>
+                      <p className="text-sm text-gray-650 leading-relaxed">
+                        Xác nhận bàn giao thiết bị và kích hoạt hợp đồng <strong>{target?.contractCode}</strong> sang trạng thái <strong>ĐANG THUÊ (Active)</strong>?
+                      </p>
+                      {isEarly && (
+                        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 font-medium leading-relaxed">
+                          ⚠️ <strong>Lưu ý bàn giao sớm:</strong> Đơn này có lịch nhận vào ngày <strong>{formatDMY(target!.startDate)}</strong>. Xác nhận khách đã lấy máy sớm hôm nay và thu đủ tiền?
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
 
                 <div className="flex justify-end gap-3 pt-2">
                   <button
