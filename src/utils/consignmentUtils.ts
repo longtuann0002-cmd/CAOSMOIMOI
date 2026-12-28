@@ -6,7 +6,9 @@ export interface ConsignedItemSplit {
   ownershipType: 'Owned' | 'Consigned';
   ownerName: string;
   ownerPhone: string;
+  ownerShareType: 'Percent' | 'Fixed';
   ownerSharePercent: number;
+  ownerFixedAmount: number;
   allocatedRevenue: number;
   ownerPayout: number;
   shopNet: number;
@@ -29,7 +31,9 @@ export interface ConsignmentLineItem {
   status: RentalContract['status'];
   cameraName: string;
   allocatedRevenue: number;
+  ownerShareType: 'Percent' | 'Fixed';
   ownerSharePercent: number;
+  ownerFixedAmount: number;
   ownerPayout: number;
   shopNet: number;
   ownerSettled: boolean;
@@ -72,15 +76,21 @@ export function enrichContractConsignmentItems(
       };
     }
 
+    const shareType = item.ownerShareType ?? cam?.ownerShareType ?? 'Percent';
     return {
       ...item,
       ownershipType: 'Consigned' as const,
       ownerName: item.ownerName ?? cam?.ownerName ?? 'Chủ máy ký gửi',
       ownerPhone: item.ownerPhone ?? cam?.ownerPhone ?? '',
+      ownerShareType: shareType,
       ownerSharePercent:
         typeof item.ownerSharePercent === 'number'
           ? item.ownerSharePercent
-          : (cam?.ownerSharePercent ?? 70)
+          : (cam?.ownerSharePercent ?? 70),
+      ownerFixedAmount:
+        typeof item.ownerFixedAmount === 'number'
+          ? item.ownerFixedAmount
+          : (cam?.ownerFixedAmount ?? 0)
     };
   });
 
@@ -144,7 +154,9 @@ export function calculateContractOwnerSplit(
         ownershipType: 'Owned',
         ownerName: '',
         ownerPhone: '',
+        ownerShareType: 'Percent',
         ownerSharePercent: 0,
+        ownerFixedAmount: 0,
         allocatedRevenue,
         ownerPayout: 0,
         shopNet: allocatedRevenue
@@ -152,6 +164,8 @@ export function calculateContractOwnerSplit(
     }
 
     hasConsigned = true;
+    const shareType: 'Percent' | 'Fixed' =
+      (item.ownerShareType ?? cam?.ownerShareType) === 'Fixed' ? 'Fixed' : 'Percent';
     const sharePct = Math.min(
       100,
       Math.max(
@@ -161,9 +175,21 @@ export function calculateContractOwnerSplit(
           : (cam?.ownerSharePercent ?? 70)
       )
     );
+    const fixedAmt = Math.max(
+      0,
+      typeof item.ownerFixedAmount === 'number'
+        ? item.ownerFixedAmount
+        : (cam?.ownerFixedAmount ?? 0)
+    );
     const ownerName = (item.ownerName ?? cam?.ownerName ?? 'Chủ máy ký gửi').trim() || 'Chủ máy ký gửi';
     const ownerPhone = (item.ownerPhone ?? cam?.ownerPhone ?? '').trim();
-    const ownerPayout = Math.round((allocatedRevenue * sharePct) / 100);
+
+    // Nếu chia cố định theo đơn: trả đúng số tiền cố định (tối đa bằng thực thu món đó để không âm doanh thu tiệm khi mới cọc)
+    const rawPayout =
+      shareType === 'Fixed'
+        ? Math.round(fixedAmt * (item.quantity || 1))
+        : Math.round((allocatedRevenue * sharePct) / 100);
+    const ownerPayout = shareType === 'Fixed' ? Math.min(rawPayout, allocatedRevenue) : rawPayout;
     const shopNet = allocatedRevenue - ownerPayout;
     ownerPayoutTotal += ownerPayout;
 
@@ -173,7 +199,9 @@ export function calculateContractOwnerSplit(
       ownershipType: 'Consigned',
       ownerName,
       ownerPhone,
+      ownerShareType: shareType,
       ownerSharePercent: sharePct,
+      ownerFixedAmount: fixedAmt,
       allocatedRevenue,
       ownerPayout,
       shopNet
@@ -253,7 +281,9 @@ export function buildConsignmentOwnerGroups(
         status: contract.status,
         cameraName: item.cameraName,
         allocatedRevenue: item.allocatedRevenue,
+        ownerShareType: item.ownerShareType,
         ownerSharePercent: item.ownerSharePercent,
+        ownerFixedAmount: item.ownerFixedAmount,
         ownerPayout: item.ownerPayout,
         shopNet: item.shopNet,
         ownerSettled: settled,

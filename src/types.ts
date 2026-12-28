@@ -23,7 +23,9 @@ export interface Camera {
   ownershipType?: 'Owned' | 'Consigned';
   ownerName?: string;
   ownerPhone?: string;
+  ownerShareType?: 'Percent' | 'Fixed'; // Chia theo % hoặc số tiền cố định/đơn
   ownerSharePercent?: number; // % doanh thu trả chủ máy (0-100)
+  ownerFixedAmount?: number; // Số tiền cố định trả chủ máy cho mỗi đơn (VNĐ)
 }
 
 export type ContractStatus = 'Pending' | 'Active' | 'Completed' | 'Overdue' | 'Cancelled';
@@ -45,7 +47,9 @@ export interface RentalContract {
     ownershipType?: 'Owned' | 'Consigned';
     ownerName?: string;
     ownerPhone?: string;
+    ownerShareType?: 'Percent' | 'Fixed';
     ownerSharePercent?: number;
+    ownerFixedAmount?: number;
   }[];
   startDate: string; // YYYY-MM-DD
   endDate: string; // YYYY-MM-DD

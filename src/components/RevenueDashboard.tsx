@@ -515,8 +515,13 @@ export default function RevenueDashboard({
   const handleCopyOwnerStatement = (group: ReturnType<typeof buildConsignmentOwnerGroups>[number]) => {
     const linesText = group.lines
       .map(
-        (l, idx) =>
-          `${idx + 1}. ${l.contractCode} (${formatDMY(l.startDate)}): ${l.cameraName} - Thu ${l.allocatedRevenue.toLocaleString('vi-VN')}đ x ${l.ownerSharePercent}% = ${l.ownerPayout.toLocaleString('vi-VN')}đ [${l.ownerSettled ? 'Đã trả' : 'Chưa trả'}]`
+        (l, idx) => {
+          const shareText =
+            l.ownerShareType === 'Fixed'
+              ? `Cố định ${l.ownerFixedAmount.toLocaleString('vi-VN')}đ/đơn`
+              : `x ${l.ownerSharePercent}%`;
+          return `${idx + 1}. ${l.contractCode} (${formatDMY(l.startDate)}): ${l.cameraName} - Thu ${l.allocatedRevenue.toLocaleString('vi-VN')}đ (${shareText}) = ${l.ownerPayout.toLocaleString('vi-VN')}đ [${l.ownerSettled ? 'Đã trả' : 'Chưa trả'}]`;
+        }
       )
       .join('\n');
     const summaryText =
@@ -1739,7 +1744,11 @@ export default function RevenueDashboard({
                               <td className="py-2 px-3 text-gray-600">{line.customerName}</td>
                               <td className="py-2 px-3 font-mono text-gray-500">{formatDMY(line.startDate)}</td>
                               <td className="py-2 px-3 text-right font-mono text-gray-700">{line.allocatedRevenue.toLocaleString('vi-VN')}đ</td>
-                              <td className="py-2 px-3 text-center font-mono font-bold text-violet-700">{line.ownerSharePercent}%</td>
+                              <td className="py-2 px-3 text-center font-mono font-bold text-violet-700">
+                                {line.ownerShareType === 'Fixed'
+                                  ? `${line.ownerFixedAmount.toLocaleString('vi-VN')}đ/đơn`
+                                  : `${line.ownerSharePercent}%`}
+                              </td>
                               <td className="py-2 px-3 text-right font-mono font-black text-violet-700">{line.ownerPayout.toLocaleString('vi-VN')}đ</td>
                               <td className="py-2 px-3 text-center">
                                 {onMarkOwnerSettled ? (

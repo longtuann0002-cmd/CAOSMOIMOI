@@ -163,7 +163,9 @@ export default function EquipmentTracker({
     ownershipType: 'Owned' as 'Owned' | 'Consigned',
     ownerName: '',
     ownerPhone: '',
+    ownerShareType: 'Percent' as 'Percent' | 'Fixed',
     ownerSharePercent: 70,
+    ownerFixedAmount: 100000,
   });
 
   const filteredCameras = useMemo(() => {
@@ -230,7 +232,9 @@ export default function EquipmentTracker({
       ownershipType: 'Owned',
       ownerName: '',
       ownerPhone: '',
+      ownerShareType: 'Percent',
       ownerSharePercent: 70,
+      ownerFixedAmount: 100000,
     });
     setEditingCamera(null);
     setShowAddModal(true);
@@ -265,7 +269,9 @@ export default function EquipmentTracker({
       ownershipType: cam.ownershipType === 'Consigned' ? 'Consigned' : 'Owned',
       ownerName: cam.ownerName || '',
       ownerPhone: cam.ownerPhone || '',
+      ownerShareType: cam.ownerShareType === 'Fixed' ? 'Fixed' : 'Percent',
       ownerSharePercent: cam.ownerSharePercent ?? 70,
+      ownerFixedAmount: cam.ownerFixedAmount ?? 100000,
     });
     setEditingCamera(cam);
     setShowAddModal(true);
@@ -293,8 +299,12 @@ export default function EquipmentTracker({
       ownershipType: formState.ownershipType,
       ownerName: formState.ownershipType === 'Consigned' ? formState.ownerName.trim() : undefined,
       ownerPhone: formState.ownershipType === 'Consigned' ? formState.ownerPhone.trim() : undefined,
-      ownerSharePercent: formState.ownershipType === 'Consigned'
+      ownerShareType: formState.ownershipType === 'Consigned' ? formState.ownerShareType : undefined,
+      ownerSharePercent: formState.ownershipType === 'Consigned' && formState.ownerShareType === 'Percent'
         ? Math.min(100, Math.max(0, Number(formState.ownerSharePercent) || 0))
+        : undefined,
+      ownerFixedAmount: formState.ownershipType === 'Consigned' && formState.ownerShareType === 'Fixed'
+        ? Math.max(0, Number(formState.ownerFixedAmount) || 0)
         : undefined
     };
 
@@ -597,7 +607,9 @@ export default function EquipmentTracker({
                     <span>S/N: {cam.serialNumber}</span>
                     {cam.ownershipType === 'Consigned' && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold font-sans bg-violet-100 text-violet-800 border border-violet-200 shrink-0">
-                        Ký gửi • {cam.ownerName || 'Chủ máy'} ({cam.ownerSharePercent ?? 70}/{100 - (cam.ownerSharePercent ?? 70)})
+                        Ký gửi • {cam.ownerName || 'Chủ máy'} ({cam.ownerShareType === 'Fixed'
+                          ? `${(cam.ownerFixedAmount ?? 0).toLocaleString('vi-VN')}đ/đơn`
+                          : `${cam.ownerSharePercent ?? 70}/${100 - (cam.ownerSharePercent ?? 70)}`})
                       </span>
                     )}
                   </div>
@@ -1350,7 +1362,9 @@ export default function EquipmentTracker({
                   </label>
                   <span className="text-[10px] font-bold text-violet-700 bg-violet-100 px-2 py-0.5 rounded-full">
                     {formState.ownershipType === 'Consigned'
-                      ? `Chủ ${formState.ownerSharePercent}% / Tiệm ${100 - formState.ownerSharePercent}%`
+                      ? formState.ownerShareType === 'Fixed'
+                        ? `Trả chủ ${(formState.ownerFixedAmount || 0).toLocaleString('vi-VN')}đ/đơn`
+                        : `Chủ ${formState.ownerSharePercent}% / Tiệm ${100 - formState.ownerSharePercent}%`
                       : 'Tiệm giữ 100%'}
                   </span>
                 </div>
@@ -1380,49 +1394,98 @@ export default function EquipmentTracker({
                 </div>
 
                 {formState.ownershipType === 'Consigned' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-                    <div>
-                      <label className="block text-[11px] font-bold text-violet-900 mb-1">
-                        Tên chủ máy *
-                      </label>
-                      <input
-                        type="text"
-                        value={formState.ownerName}
-                        onChange={e => setFormState(prev => ({ ...prev, ownerName: e.target.value }))}
-                        placeholder="VD: Anh Minh"
-                        className="w-full border border-violet-200 rounded-lg p-2 text-xs font-semibold bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-violet-900 mb-1">
-                        SĐT / STK đối soát
-                      </label>
-                      <input
-                        type="text"
-                        value={formState.ownerPhone}
-                        onChange={e => setFormState(prev => ({ ...prev, ownerPhone: e.target.value }))}
-                        placeholder="VD: 09xx... MB Bank"
-                        className="w-full border border-violet-200 rounded-lg p-2 text-xs font-semibold bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-violet-900 mb-1">
-                        % Chủ máy nhận
-                      </label>
-                      <div className="relative">
+                  <div className="space-y-2.5 pt-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-bold text-violet-900 mb-1">
+                          Tên chủ máy *
+                        </label>
                         <input
-                          type="number"
-                          min={0}
-                          max={100}
-                          value={formState.ownerSharePercent}
-                          onChange={e => {
-                            const val = Math.min(100, Math.max(0, Number(e.target.value) || 0));
-                            setFormState(prev => ({ ...prev, ownerSharePercent: val }));
-                          }}
-                          className="w-full border border-violet-200 rounded-lg p-2 pr-7 text-xs font-bold font-mono bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none"
+                          type="text"
+                          value={formState.ownerName}
+                          onChange={e => setFormState(prev => ({ ...prev, ownerName: e.target.value }))}
+                          placeholder="VD: Anh Minh"
+                          className="w-full border border-violet-200 rounded-lg p-2 text-xs font-semibold bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none"
                         />
-                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-violet-700">%</span>
                       </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-violet-900 mb-1">
+                          SĐT / STK đối soát
+                        </label>
+                        <input
+                          type="text"
+                          value={formState.ownerPhone}
+                          onChange={e => setFormState(prev => ({ ...prev, ownerPhone: e.target.value }))}
+                          placeholder="VD: 09xx... MB Bank"
+                          className="w-full border border-violet-200 rounded-lg p-2 text-xs font-semibold bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
+                      <div>
+                        <label className="block text-[11px] font-bold text-violet-900 mb-1">
+                          Hình thức ăn chia
+                        </label>
+                        <div className="grid grid-cols-2 gap-1.5 bg-white p-1 rounded-lg border border-violet-200">
+                          <button
+                            type="button"
+                            onClick={() => setFormState(prev => ({ ...prev, ownerShareType: 'Percent' }))}
+                            className={`py-1.5 px-2 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                              formState.ownerShareType === 'Percent'
+                                ? 'bg-violet-600 text-white shadow-3xs'
+                                : 'text-gray-600 hover:bg-violet-50'
+                            }`}
+                          >
+                            Theo %
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFormState(prev => ({ ...prev, ownerShareType: 'Fixed' }))}
+                            className={`py-1.5 px-2 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                              formState.ownerShareType === 'Fixed'
+                                ? 'bg-violet-600 text-white shadow-3xs'
+                                : 'text-gray-600 hover:bg-violet-50'
+                            }`}
+                          >
+                            Số tiền / đơn
+                          </button>
+                        </div>
+                      </div>
+
+                      {formState.ownerShareType === 'Fixed' ? (
+                        <div>
+                          <label className="block text-[11px] font-bold text-violet-900 mb-1">
+                            Số tiền trả chủ / đơn (VNĐ)
+                          </label>
+                          <MoneyInput
+                            value={formState.ownerFixedAmount || 0}
+                            onChange={v => setFormState(prev => ({ ...prev, ownerFixedAmount: v }))}
+                            placeholder="VD: 150.000"
+                            className="border border-violet-200 rounded-lg p-2 text-xs font-bold bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none text-gray-800"
+                          />
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-[11px] font-bold text-violet-900 mb-1">
+                            % Chủ máy nhận
+                          </label>
+                          <div className="relative">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={formState.ownerSharePercent}
+                              onChange={e => {
+                                const val = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+                                setFormState(prev => ({ ...prev, ownerSharePercent: val }));
+                              }}
+                              className="w-full border border-violet-200 rounded-lg p-2 pr-7 text-xs font-bold font-mono bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none"
+                            />
+                            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-violet-700">%</span>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
