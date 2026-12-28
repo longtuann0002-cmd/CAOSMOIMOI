@@ -366,6 +366,7 @@ export default function BookingCalendar({
     printCounts: {} as Record<string, number>,
     customOwnerPayouts: {} as Record<string, number>,
     customItemNames: {} as Record<string, string>,
+    customOwnerNames: {} as Record<string, string>,
     startDate: '',
     endDate: '',
     is6Hours: false,
@@ -1013,6 +1014,7 @@ export default function BookingCalendar({
       const customFixed = formData.customOwnerPayouts?.[id];
       const hasCustomFixed = cam?.ownershipType === 'Consigned' && customFixed !== undefined && customFixed >= 0;
       const customName = formData.customItemNames?.[id]?.trim();
+      const customOwner = formData.customOwnerNames?.[id]?.trim();
 
       return {
         cameraId: id,
@@ -1020,7 +1022,8 @@ export default function BookingCalendar({
         dailyRate: rate,
         quantity: 1,
         printCount: prints,
-        ...(hasCustomFixed ? { ownerShareType: 'Fixed' as const, ownerFixedAmount: customFixed } : {})
+        ...(hasCustomFixed ? { ownerShareType: 'Fixed' as const, ownerFixedAmount: customFixed } : {}),
+        ...(cam?.ownershipType === 'Consigned' && customOwner ? { ownerName: customOwner, ownerPhone: '' } : {})
       };
     });
 
@@ -1068,6 +1071,7 @@ export default function BookingCalendar({
       selectedCameraIds: [],
       customOwnerPayouts: {},
       customItemNames: {},
+      customOwnerNames: {},
       startDate: '',
       endDate: '',
       is6Hours: false,
@@ -2596,19 +2600,34 @@ export default function BookingCalendar({
                                 />
                               </div>
                             </div>
-                            <input
-                              type="text"
-                              value={formData.customItemNames?.[cam.id] || ''}
-                              onChange={e => setFormData(prev => ({
-                                ...prev,
-                                customItemNames: {
-                                  ...(prev.customItemNames || {}),
-                                  [cam.id]: e.target.value
-                                }
-                              }))}
-                              placeholder={`Tên máy thực tế trên đơn (mặc định: ${cam.name})`}
-                              className="w-full border border-violet-100 rounded-lg px-2 py-1 text-[11px] bg-violet-50/40 focus:bg-white focus:ring-1 focus:ring-violet-400 focus:outline-none text-gray-700"
-                            />
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              <input
+                                type="text"
+                                value={formData.customItemNames?.[cam.id] || ''}
+                                onChange={e => setFormData(prev => ({
+                                  ...prev,
+                                  customItemNames: {
+                                    ...(prev.customItemNames || {}),
+                                    [cam.id]: e.target.value
+                                  }
+                                }))}
+                                placeholder={`Tên máy (mặc định: ${cam.name})`}
+                                className="w-full border border-violet-100 rounded-lg px-2 py-1 text-[11px] bg-violet-50/40 focus:bg-white focus:ring-1 focus:ring-violet-400 focus:outline-none text-gray-700"
+                              />
+                              <input
+                                type="text"
+                                value={formData.customOwnerNames?.[cam.id] || ''}
+                                onChange={e => setFormData(prev => ({
+                                  ...prev,
+                                  customOwnerNames: {
+                                    ...(prev.customOwnerNames || {}),
+                                    [cam.id]: e.target.value
+                                  }
+                                }))}
+                                placeholder={`Chủ máy (mặc định: ${cam.ownerName || 'Chủ máy'})`}
+                                className="w-full border border-violet-100 rounded-lg px-2 py-1 text-[11px] bg-violet-50/40 focus:bg-white focus:ring-1 focus:ring-violet-400 focus:outline-none text-gray-700"
+                              />
+                            </div>
                           </div>
                         );
                       })}
