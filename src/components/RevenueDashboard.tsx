@@ -1544,11 +1544,15 @@ export default function RevenueDashboard({
             <DollarSign className="w-4 h-4 sm:w-6 sm:h-6" />
           </div>
           <div className="min-w-0 flex-1">
-            <span className="text-gray-500 text-[9px] sm:text-xs font-bold block uppercase tracking-wider truncate">Tổng Doanh Thu</span>
-            <span className="font-mono text-xs sm:text-xl font-black text-gray-900 block truncate mt-0.5">{financials.totalRevenue.toLocaleString()} đ</span>
+            <span className="text-gray-500 text-[9px] sm:text-xs font-bold block uppercase tracking-wider truncate">
+              {financials.totalOwnerPayout > 0 ? 'Doanh Thu Tiệm Nhận' : 'Tổng Doanh Thu'}
+            </span>
+            <span className="font-mono text-xs sm:text-xl font-black text-gray-900 block truncate mt-0.5">
+              {(financials.totalOwnerPayout > 0 ? financials.shopNetRevenue : financials.totalRevenue).toLocaleString()} đ
+            </span>
             <span className="text-[9px] sm:text-[10px] text-green-600 font-bold block mt-0.5 truncate">
               {financials.totalOwnerPayout > 0
-                ? `Tiệm giữ: ${financials.shopNetRevenue.toLocaleString()}đ • Chia chủ: ${financials.totalOwnerPayout.toLocaleString()}đ`
+                ? `Tổng thu khách: ${financials.totalRevenue.toLocaleString()}đ • Chia chủ: ${financials.totalOwnerPayout.toLocaleString()}đ`
                 : financials.totalExtraFee > 0
                   ? `Thực thu (gồm +${financials.totalExtraFee.toLocaleString()}đ phụ phí)`
                   : 'Thực thu'}

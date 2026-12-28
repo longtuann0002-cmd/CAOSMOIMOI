@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { CheckCircle2, AlertTriangle, Info, XCircle, X } from 'lucide-react';
 
@@ -20,13 +20,15 @@ interface ToastItemProps {
 
 export function ToastItem({ toast, onClose }: ToastItemProps) {
   const { id, type, title, description, duration = 4000 } = toast;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      onClose(id);
+      onCloseRef.current(id);
     }, duration);
     return () => clearTimeout(timer);
-  }, [id, duration, onClose]);
+  }, [id, duration]);
 
   const config = {
     success: {
