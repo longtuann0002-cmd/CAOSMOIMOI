@@ -724,7 +724,9 @@ export default function BookingCalendar({
   }, [selectedDate]);
 
   const availableCamerasForDay = useMemo(() => {
-    return systemStatusInfo.filter(cam => cam.statusText === 'Còn trống cả ngày' || cam.is6h);
+    return systemStatusInfo.filter(
+      cam => cam.statusText === 'Còn trống cả ngày' || cam.is6h || (cam.allowOverlapBooking && cam.status !== 'Maintenance')
+    );
   }, [systemStatusInfo]);
 
   const handleBookSpecificCamera = (camId: string) => {
