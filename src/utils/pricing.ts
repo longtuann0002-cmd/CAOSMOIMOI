@@ -95,7 +95,8 @@ export function checkBookingConflict(
   existingContracts: any[],
   ignoreContractId?: string,
   startTime?: string,
-  returnTime?: string
+  returnTime?: string,
+  camerasList?: Camera[]
 ): { hasConflict: boolean; message: string } {
   const getDatesInRange = (startStr: string, endStr: string): string[] => {
     const dates: string[] = [];
@@ -116,6 +117,9 @@ export function checkBookingConflict(
   const candidateDates = is6Hours ? [startDate] : getDatesInRange(startDate, endDate);
 
   for (const cameraId of selectedCameraIds) {
+    const camObj = camerasList?.find(c => c.id === cameraId);
+    if (camObj?.allowOverlapBooking) continue;
+
     for (const contract of existingContracts) {
       if (contract.status === 'Cancelled') continue;
       if (ignoreContractId && contract.id === ignoreContractId) continue;

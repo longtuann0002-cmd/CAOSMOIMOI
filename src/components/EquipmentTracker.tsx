@@ -166,6 +166,7 @@ export default function EquipmentTracker({
     ownerShareType: 'Percent' as 'Percent' | 'Fixed',
     ownerSharePercent: 70,
     ownerFixedAmount: 100000,
+    allowOverlapBooking: false,
   });
 
   const filteredCameras = useMemo(() => {
@@ -235,6 +236,7 @@ export default function EquipmentTracker({
       ownerShareType: 'Percent',
       ownerSharePercent: 70,
       ownerFixedAmount: 100000,
+      allowOverlapBooking: false,
     });
     setEditingCamera(null);
     setShowAddModal(true);
@@ -272,6 +274,7 @@ export default function EquipmentTracker({
       ownerShareType: cam.ownerShareType === 'Fixed' ? 'Fixed' : 'Percent',
       ownerSharePercent: cam.ownerSharePercent ?? 70,
       ownerFixedAmount: cam.ownerFixedAmount ?? 100000,
+      allowOverlapBooking: Boolean(cam.allowOverlapBooking),
     });
     setEditingCamera(cam);
     setShowAddModal(true);
@@ -305,7 +308,8 @@ export default function EquipmentTracker({
         : undefined,
       ownerFixedAmount: formState.ownershipType === 'Consigned' && formState.ownerShareType === 'Fixed'
         ? Math.max(0, Number(formState.ownerFixedAmount) || 0)
-        : undefined
+        : undefined,
+      allowOverlapBooking: formState.ownershipType === 'Consigned' ? Boolean(formState.allowOverlapBooking) : false
     };
 
     if (editingCamera) {
@@ -610,6 +614,7 @@ export default function EquipmentTracker({
                         Ký gửi • {cam.ownerName || 'Chủ máy'} ({cam.ownerShareType === 'Fixed'
                           ? `${(cam.ownerFixedAmount ?? 0).toLocaleString('vi-VN')}đ/đơn`
                           : `${cam.ownerSharePercent ?? 70}/${100 - (cam.ownerSharePercent ?? 70)}`})
+                        {cam.allowOverlapBooking ? ' • Trùng lịch' : ''}
                       </span>
                     )}
                   </div>
@@ -1487,6 +1492,18 @@ export default function EquipmentTracker({
                         </div>
                       )}
                     </div>
+
+                    <label className="flex items-center gap-2 pt-1 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(formState.allowOverlapBooking)}
+                        onChange={e => setFormState(prev => ({ ...prev, allowOverlapBooking: e.target.checked }))}
+                        className="w-4 h-4 rounded border-violet-300 text-violet-600 focus:ring-violet-500 cursor-pointer"
+                      />
+                      <span className="text-[11px] font-bold text-violet-900">
+                        Cho phép lên nhiều đơn trùng ngày (Dùng cho thẻ &quot;Máy thuê ngoài&quot; chung, không chặn trùng lịch)
+                      </span>
+                    </label>
                   </div>
                 )}
               </div>

@@ -645,6 +645,7 @@ export default function ContractManager({
     selectedCameraIds: [] as string[],
     printCounts: {} as Record<string, number>,
     customOwnerPayouts: {} as Record<string, number>,
+    customItemNames: {} as Record<string, string>,
     startDate: systemDate,
     endDate: systemDate,
     is6Hours: false,
@@ -1015,7 +1016,8 @@ export default function ContractManager({
       contracts,
       undefined,
       newContractForm.is6Hours ? (newContractForm.startTime || '08:00') : undefined,
-      newContractForm.is6Hours ? (newContractForm.returnTime || '14:00') : undefined
+      newContractForm.is6Hours ? (newContractForm.returnTime || '14:00') : undefined,
+      cameras
     );
     if (conflict.hasConflict) {
       setCustomAlertMessage(conflict.message);
@@ -1032,10 +1034,11 @@ export default function ContractManager({
 
       const customFixed = newContractForm.customOwnerPayouts?.[id];
       const hasCustomFixed = cam?.ownershipType === 'Consigned' && customFixed !== undefined && customFixed >= 0;
+      const customName = newContractForm.customItemNames?.[id]?.trim();
 
       return {
         cameraId: id,
-        cameraName: isPrinter ? `${cam?.name || 'Máy in ảnh'} (${prints} tấm)` : (cam?.name || 'Thiết bị'),
+        cameraName: customName || (isPrinter ? `${cam?.name || 'Máy in ảnh'} (${prints} tấm)` : (cam?.name || 'Thiết bị')),
         dailyRate: rate,
         quantity: 1,
         printCount: prints,
@@ -1084,6 +1087,7 @@ export default function ContractManager({
       customerDocNote: '',
       selectedCameraIds: [],
       customOwnerPayouts: {},
+      customItemNames: {},
       startDate: systemDate,
       endDate: systemDate,
       is6Hours: false,
@@ -2283,7 +2287,8 @@ export default function ContractManager({
                               contracts,
                               selectedContract.id,
                               dateDraft.is6Hours ? dateDraft.startTime : undefined,
-                              dateDraft.is6Hours ? dateDraft.returnTime : undefined
+                              dateDraft.is6Hours ? dateDraft.returnTime : undefined,
+                              cameras
                             );
 
                             if (conflict.hasConflict) {
@@ -2450,7 +2455,8 @@ export default function ContractManager({
                               contracts,
                               selectedContract.id,
                               selectedContract.startTime,
-                              selectedContract.returnTime
+                              selectedContract.returnTime,
+                              cameras
                             );
 
                             if (conflict.hasConflict) {
@@ -4070,28 +4076,43 @@ export default function ContractManager({
                             ? (cam.ownerFixedAmount ?? 0)
                             : 0;
                         return (
-                          <div key={cam.id} className="bg-white border border-violet-200 rounded-xl p-2 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-xs font-bold text-gray-800 truncate">{cam.name}</div>
-                              <div className="text-[10px] text-violet-700 font-semibold truncate">
-                                {cam.ownerName || 'Chủ máy'} • {cam.ownerShareType === 'Fixed' ? `Mặc định ${(cam.ownerFixedAmount ?? 0).toLocaleString('vi-VN')}đ` : `Mặc định ${cam.ownerSharePercent ?? 70}%`}
+                          <div key={cam.id} className="bg-white border border-violet-200 rounded-xl p-2 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-gray-800 truncate">{cam.name}</div>
+                                <div className="text-[10px] text-violet-700 font-semibold truncate">
+                                  {cam.ownerName || 'Chủ máy'} • {cam.ownerShareType === 'Fixed' ? `Mặc định ${(cam.ownerFixedAmount ?? 0).toLocaleString('vi-VN')}đ` : `Mặc định ${cam.ownerSharePercent ?? 70}%`}
+                                </div>
+                              </div>
+                              <div className="w-32 shrink-0">
+                                <MoneyInput
+                                  value={hasOverride ? newContractForm.customOwnerPayouts[cam.id] : defaultVal}
+                                  onChange={val => setNewContractForm(prev => ({
+                                    ...prev,
+                                    customOwnerPayouts: {
+                                      ...(prev.customOwnerPayouts || {}),
+                                      [cam.id]: val ?? 0
+                                    }
+                                  }))}
+                                  allowZero={true}
+                                  placeholder="Tiền trả chủ"
+                                  className="border border-violet-200 rounded-lg p-1.5 text-xs font-bold bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none text-gray-800"
+                                />
                               </div>
                             </div>
-                            <div className="w-32 shrink-0">
-                              <MoneyInput
-                                value={hasOverride ? newContractForm.customOwnerPayouts[cam.id] : defaultVal}
-                                onChange={val => setNewContractForm(prev => ({
-                                  ...prev,
-                                  customOwnerPayouts: {
-                                    ...(prev.customOwnerPayouts || {}),
-                                    [cam.id]: val ?? 0
-                                  }
-                                }))}
-                                allowZero={true}
-                                placeholder="Nhập tiền"
-                                className="border border-violet-200 rounded-lg p-1.5 text-xs font-bold bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none text-gray-800"
-                              />
-                            </div>
+                            <input
+                              type="text"
+                              value={newContractForm.customItemNames?.[cam.id] || ''}
+                              onChange={e => setNewContractForm(prev => ({
+                                ...prev,
+                                customItemNames: {
+                                  ...(prev.customItemNames || {}),
+                                  [cam.id]: e.target.value
+                                }
+                              }))}
+                              placeholder={`Tên máy thực tế trên đơn (mặc định: ${cam.name})`}
+                              className="w-full border border-violet-100 rounded-lg px-2 py-1 text-[11px] bg-violet-50/40 focus:bg-white focus:ring-1 focus:ring-violet-400 focus:outline-none text-gray-700"
+                            />
                           </div>
                         );
                       })}
