@@ -360,7 +360,7 @@ export default function BookingCalendar({
     customerId: '',
     customerName: '',
     customerPhone: '',
-    customerDocType: 'CCCD_And_1M' as const,
+    customerDocType: 'CCCD' as const,
     customerDocNote: '',
     selectedCameraIds: [] as string[],
     printCounts: {} as Record<string, number>,
@@ -813,7 +813,7 @@ export default function BookingCalendar({
   const [editingDeposit, setEditingDeposit] = useState(false);
   const [depositDraft, setDepositDraft] = useState({
     amount: 0,
-    docType: 'CCCD_And_1M' as RentalContract['customerDocType'],
+    docType: 'CCCD' as RentalContract['customerDocType'],
     docNote: ''
   });
 
@@ -840,7 +840,7 @@ export default function BookingCalendar({
     setEditingDeposit(false);
     setDepositDraft({
       amount: c.depositAmount || 0,
-      docType: c.customerDocType || 'CCCD_And_1M',
+      docType: c.customerDocType || 'CCCD',
       docNote: c.customerDocNote || ''
     });
   };
@@ -1055,7 +1055,7 @@ export default function BookingCalendar({
       customerId: '',
       customerName: '',
       customerPhone: '',
-      customerDocType: 'CCCD_And_1M',
+      customerDocType: 'CCCD',
       customerDocNote: '',
       selectedCameraIds: [],
       startDate: '',
@@ -1816,7 +1816,6 @@ export default function BookingCalendar({
                     className="w-full border border-gray-300 rounded-lg p-2 text-sm focus:ring-2 focus:ring-orange-500 focus:outline-none bg-white font-medium text-gray-700"
                   >
                     <option value="CCCD">Căn cước công dân (CCCD)</option>
-                    <option value="CCCD_And_1M">Giữ căn cước (CCCD) và 1 triệu đồng</option>
                     <option value="GPLX">Bằng lái xe (GPLX)</option>
                     <option value="Passport">Hộ chiếu (Passport)</option>
                     <option value="CashDeposit">Đặt cọc tiền mặt</option>
@@ -3229,7 +3228,6 @@ export default function BookingCalendar({
                           onChange={(e) => setDepositDraft(d => ({ ...d, docType: e.target.value as RentalContract['customerDocType'] }))}
                           className="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-xs bg-white text-gray-900 font-bold focus:ring-2 focus:ring-orange-500 focus:outline-none"
                         >
-                          <option value="CCCD_And_1M">Giữ CCCD gốc + 1.000.000đ</option>
                           <option value="CCCD">Giữ CCCD gốc</option>
                           <option value="GPLX">Giữ GPLX gốc</option>
                           <option value="Passport">Giữ hộ chiếu (Passport)</option>
@@ -3289,7 +3287,7 @@ export default function BookingCalendar({
                           onClick={() => {
                             setDepositDraft({
                               amount: quickReceiptContract.depositAmount || 0,
-                              docType: quickReceiptContract.customerDocType || 'CCCD_And_1M',
+                              docType: quickReceiptContract.customerDocType || 'CCCD',
                               docNote: quickReceiptContract.customerDocNote || ''
                             });
                             setEditingDeposit(true);

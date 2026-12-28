@@ -262,7 +262,7 @@ export default function ContractManager({
   const [editingDeposit, setEditingDeposit] = useState(false);
   const [depositDraft, setDepositDraft] = useState({
     amount: 0,
-    docType: 'CCCD_And_1M' as RentalContract['customerDocType'],
+    docType: 'CCCD' as RentalContract['customerDocType'],
     docNote: ''
   });
 
@@ -290,7 +290,7 @@ export default function ContractManager({
     setEditingDeposit(false);
     setDepositDraft({
       amount: c.depositAmount || 0,
-      docType: c.customerDocType || 'CCCD_And_1M',
+      docType: c.customerDocType || 'CCCD',
       docNote: c.customerDocNote || ''
     });
   };
@@ -640,7 +640,7 @@ export default function ContractManager({
   const [newContractForm, setNewContractForm] = useState({
     customerName: '',
     customerPhone: '',
-    customerDocType: 'CCCD_And_1M' as const,
+    customerDocType: 'CCCD' as const,
     customerDocNote: '',
     selectedCameraIds: [] as string[],
     printCounts: {} as Record<string, number>,
@@ -1075,7 +1075,7 @@ export default function ContractManager({
     setNewContractForm({
       customerName: '',
       customerPhone: '',
-      customerDocType: 'CCCD_And_1M',
+      customerDocType: 'CCCD',
       customerDocNote: '',
       selectedCameraIds: [],
       startDate: systemDate,
@@ -1964,7 +1964,6 @@ export default function ContractManager({
                               className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs font-bold focus:ring-2 focus:ring-orange-500 focus:outline-none bg-white text-gray-800"
                             >
                               <option value="CCCD">Giữ căn cước (CCCD)</option>
-                              <option value="CCCD_And_1M">Giữ CCCD + 1 triệu</option>
                               <option value="GPLX">Giữ bằng lái (GPLX)</option>
                               <option value="Passport">Giữ hộ chiếu (Passport)</option>
                               <option value="CashDeposit">Đặt cọc tiền mặt</option>
@@ -2616,7 +2615,6 @@ export default function ContractManager({
                           onChange={(e) => setDepositDraft(d => ({ ...d, docType: e.target.value as RentalContract['customerDocType'] }))}
                           className="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-xs bg-white text-gray-900 font-bold focus:ring-2 focus:ring-orange-500 focus:outline-none"
                         >
-                          <option value="CCCD_And_1M">Giữ CCCD gốc + 1.000.000đ</option>
                           <option value="CCCD">Giữ CCCD gốc</option>
                           <option value="GPLX">Giữ GPLX gốc</option>
                           <option value="Passport">Giữ hộ chiếu (Passport)</option>
@@ -2676,7 +2674,7 @@ export default function ContractManager({
                           onClick={() => {
                             setDepositDraft({
                               amount: selectedContract.depositAmount || 0,
-                              docType: selectedContract.customerDocType || 'CCCD_And_1M',
+                              docType: selectedContract.customerDocType || 'CCCD',
                               docNote: selectedContract.customerDocNote || ''
                             });
                             setEditingDeposit(true);
@@ -3316,7 +3314,6 @@ export default function ContractManager({
                     className="w-full border border-gray-200 rounded-lg p-2 text-sm focus:ring-2 focus:ring-orange-500 focus:outline-none bg-white font-medium text-gray-700"
                   >
                     <option value="CCCD">Giữ căn cước (CCCD)</option>
-                    <option value="CCCD_And_1M">Giữ căn cước (CCCD) và 1 triệu đồng</option>
                     <option value="GPLX">Giữ bằng lái (GPLX)</option>
                     <option value="Passport">Giữ hộ chiếu (Passport)</option>
                     <option value="CashDeposit">Đặt cọc tiền mặt</option>
