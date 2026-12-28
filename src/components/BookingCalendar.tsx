@@ -1937,6 +1937,25 @@ export default function BookingCalendar({
                       const printCount = formData.printCounts?.[cam.id] || 5;
                       const printPricing = isPrinter ? getPrintPrice(cam, printCount) : null;
 
+                      const targetEnd = formData.is6Hours ? formData.startDate : (formData.endDate || formData.startDate);
+                      const isBusy = Boolean(
+                        !cam.allowOverlapBooking &&
+                        formData.startDate &&
+                        targetEnd &&
+                        checkBookingConflict(
+                          [cam.id],
+                          formData.startDate,
+                          targetEnd,
+                          formData.is6Hours,
+                          contracts,
+                          undefined,
+                          formData.is6Hours ? (formData.startTime || '08:00') : undefined,
+                          formData.is6Hours ? (formData.returnTime || '14:00') : undefined,
+                          cameras
+                        ).hasConflict
+                      );
+                      const isDisabledBusy = isBusy && !isSelected;
+
                       const priceLabel = isPrinter
                         ? (isSelected ? `${printPricing?.totalPrice.toLocaleString()}đ (${printCount} tấm)` : '40k/tấm (từ 33k)')
                         : (formData.is6Hours 
@@ -1950,6 +1969,7 @@ export default function BookingCalendar({
                         <div
                           key={cam.id}
                           onClick={() => {
+                            if (isDisabledBusy) return;
                             if (isSelected) {
                               setFormData({
                                 ...formData,
@@ -1966,38 +1986,57 @@ export default function BookingCalendar({
                               });
                             }
                           }}
-                          className={`p-2 sm:p-2.5 rounded-xl cursor-pointer select-none transition-all ${
-                            isSelected
-                              ? 'bg-orange-50 border-2 border-orange-500 shadow-xs ring-1 ring-orange-400/40'
-                              : 'bg-white hover:bg-orange-50/40 border border-gray-200 hover:border-orange-200 shadow-3xs'
+                          title={isDisabledBusy ? 'Thiết bị đã có lịch thuê trong khoảng thời gian này' : undefined}
+                          className={`p-2 sm:p-2.5 rounded-xl select-none transition-all ${
+                            isDisabledBusy
+                              ? 'bg-gray-100 border border-gray-200 opacity-60 cursor-not-allowed'
+                              : isSelected
+                                ? 'bg-orange-50 border-2 border-orange-500 shadow-xs ring-1 ring-orange-400/40 cursor-pointer'
+                                : 'bg-white hover:bg-orange-50/40 border border-gray-200 hover:border-orange-200 shadow-3xs cursor-pointer'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0 flex-1">
                               <div className={`w-4.5 h-4.5 rounded-md flex items-center justify-center transition-all shrink-0 ${
-                                isSelected ? 'bg-orange-600 text-white shadow-3xs' : 'border-2 border-gray-300 bg-white'
+                                isDisabledBusy
+                                  ? 'border-2 border-gray-300 bg-gray-200'
+                                  : isSelected
+                                    ? 'bg-orange-600 text-white shadow-3xs'
+                                    : 'border-2 border-gray-300 bg-white'
                               }`}>
                                 {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
                               </div>
                               <div className="min-w-0 flex-1 flex items-center gap-1.5 flex-wrap">
-                                <span className={`text-xs sm:text-sm font-extrabold truncate ${isSelected ? 'text-orange-950 font-black' : 'text-gray-900'}`}>
+                                <span className={`text-xs sm:text-sm font-extrabold truncate ${
+                                  isDisabledBusy
+                                    ? 'text-gray-500'
+                                    : isSelected
+                                      ? 'text-orange-950 font-black'
+                                      : 'text-gray-900'
+                                }`}>
                                   {cam.name}
                                 </span>
                                 {cam.serialNumber && (
-                                  <span className="bg-gray-150 text-gray-600 text-[9px] px-1.5 py-0.5 rounded font-mono font-bold shrink-0">
+                                  <span className="bg-gray-150 text-gray-500 text-[9px] px-1.5 py-0.5 rounded font-mono font-bold shrink-0">
                                     {cam.serialNumber}
                                   </span>
                                 )}
                               </div>
                             </div>
 
-                            <span className={`font-mono text-xs font-black shrink-0 px-2 py-0.5 rounded-lg ${
-                              isSelected 
-                                ? 'bg-orange-600 text-white shadow-3xs' 
-                                : 'bg-orange-50 text-orange-700 border border-orange-200/60'
-                            }`}>
-                              {priceLabel}
-                            </span>
+                            {isDisabledBusy ? (
+                              <span className="font-sans text-[10px] font-bold shrink-0 px-2 py-0.5 rounded-lg bg-gray-200 text-gray-600 border border-gray-300">
+                                Đã kín lịch
+                              </span>
+                            ) : (
+                              <span className={`font-mono text-xs font-black shrink-0 px-2 py-0.5 rounded-lg ${
+                                isSelected 
+                                  ? 'bg-orange-600 text-white shadow-3xs' 
+                                  : 'bg-orange-50 text-orange-700 border border-orange-200/60'
+                              }`}>
+                                {priceLabel}
+                              </span>
+                            )}
                           </div>
 
                           {/* Print count controller when printer is selected */}
@@ -2560,11 +2599,11 @@ export default function BookingCalendar({
                 if (consignedCams.length === 0) return null;
                 return (
                   <div className="bg-violet-50/70 border border-violet-200 rounded-2xl p-3 sm:p-3.5 space-y-2.5">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                      <span className="text-xs font-bold text-violet-950">
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                      <span className="text-xs font-bold text-violet-950 whitespace-nowrap">
                         Tiền trả chủ máy / Thuê ngoài (Không tính ngày)
                       </span>
-                      <span className="text-[11px] text-violet-700 font-semibold">
+                      <span className="text-[11px] text-violet-700 font-semibold whitespace-nowrap">
                         Tùy chỉnh riêng cho đơn này
                       </span>
                     </div>
@@ -2577,15 +2616,15 @@ export default function BookingCalendar({
                             : 0;
                         return (
                           <div key={cam.id} className="bg-white border border-violet-200/90 rounded-xl p-2.5 sm:p-3 space-y-2.5 shadow-3xs">
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                               <div className="min-w-0 flex-1">
-                                <div className="text-xs sm:text-sm font-bold text-gray-900 break-words">{cam.name}</div>
-                                <div className="text-[11px] text-violet-700 font-semibold mt-0.5">
+                                <div className="text-xs sm:text-sm font-bold text-gray-900 truncate" title={cam.name}>{cam.name}</div>
+                                <div className="text-[11px] text-violet-700 font-semibold mt-0.5 truncate">
                                   Mặc định: {cam.ownerName || 'Chủ máy'} • {cam.ownerShareType === 'Fixed' ? `${(cam.ownerFixedAmount ?? 0).toLocaleString('vi-VN')}đ/đơn` : `${cam.ownerSharePercent ?? 70}%`}
                                 </div>
                               </div>
                               <div className="w-full sm:w-44 shrink-0">
-                                <label className="block text-[10px] font-bold text-violet-800 uppercase mb-1 sm:hidden">
+                                <label className="block text-[10px] font-bold text-violet-800 uppercase mb-1 whitespace-nowrap sm:hidden">
                                   Tiền trả chủ (VNĐ)
                                 </label>
                                 <MoneyInput
@@ -2603,9 +2642,9 @@ export default function BookingCalendar({
                                 />
                               </div>
                             </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-violet-100/80">
-                              <div>
-                                <label className="block text-[10px] font-bold text-gray-500 mb-1">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-violet-100/80">
+                              <div className="min-w-0">
+                                <label className="block text-[10px] font-bold text-gray-500 mb-1 whitespace-nowrap">
                                   Tên máy thực tế trên đơn
                                 </label>
                                 <input
@@ -2622,8 +2661,8 @@ export default function BookingCalendar({
                                   className="w-full border border-violet-200/80 rounded-lg px-2.5 py-1.5 text-xs bg-violet-50/30 focus:bg-white focus:ring-1 focus:ring-violet-400 focus:outline-none text-gray-800"
                                 />
                               </div>
-                              <div>
-                                <label className="block text-[10px] font-bold text-gray-500 mb-1">
+                              <div className="min-w-0">
+                                <label className="block text-[10px] font-bold text-gray-500 mb-1 whitespace-nowrap">
                                   Chủ máy / Nơi thuê ngoài
                                 </label>
                                 <input
