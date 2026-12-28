@@ -38,6 +38,7 @@ export default function EquipmentTracker({
   }, [initialSearchQuery]);
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [ownershipFilter, setOwnershipFilter] = useState<'ALL' | 'Owned' | 'Consigned'>('ALL');
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingCamera, setEditingCamera] = useState<Camera | null>(null);
   const [cameraToDelete, setCameraToDelete] = useState<Camera | null>(null);
@@ -140,6 +141,10 @@ export default function EquipmentTracker({
     printPrice1To2: 40000,
     printPrice3To9: 35000,
     printPrice10Plus: 33000,
+    ownershipType: 'Owned' as 'Owned' | 'Consigned',
+    ownerName: '',
+    ownerPhone: '',
+    ownerSharePercent: 70,
   });
 
   const filteredCameras = useMemo(() => {
@@ -149,10 +154,12 @@ export default function EquipmentTracker({
 
       const matchesCategory = categoryFilter === 'ALL' || c.category === categoryFilter;
       const matchesStatus = statusFilter === 'ALL' || c.status === statusFilter;
+      const camOwnership = c.ownershipType === 'Consigned' ? 'Consigned' : 'Owned';
+      const matchesOwnership = ownershipFilter === 'ALL' || camOwnership === ownershipFilter;
 
-      return matchesSearch && matchesCategory && matchesStatus;
+      return matchesSearch && matchesCategory && matchesStatus && matchesOwnership;
     });
-  }, [cameras, searchQuery, categoryFilter, statusFilter]);
+  }, [cameras, searchQuery, categoryFilter, statusFilter, ownershipFilter]);
 
   // Calculate dynamic device count for each category
   const categoryCounts = useMemo(() => {
@@ -173,7 +180,7 @@ export default function EquipmentTracker({
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, categoryFilter, statusFilter]);
+  }, [searchQuery, categoryFilter, statusFilter, ownershipFilter]);
 
   const totalPages = Math.ceil(filteredCameras.length / itemsPerPage) || 1;
   const paginatedCameras = useMemo(() => {
@@ -201,6 +208,10 @@ export default function EquipmentTracker({
       printPrice1To2: 40000,
       printPrice3To9: 35000,
       printPrice10Plus: 33000,
+      ownershipType: 'Owned',
+      ownerName: '',
+      ownerPhone: '',
+      ownerSharePercent: 70,
     });
     setEditingCamera(null);
     setShowAddModal(true);
@@ -232,6 +243,10 @@ export default function EquipmentTracker({
       printPrice1To2: cam.printPrice1To2 ?? 40000,
       printPrice3To9: cam.printPrice3To9 ?? 35000,
       printPrice10Plus: cam.printPrice10Plus ?? 33000,
+      ownershipType: cam.ownershipType === 'Consigned' ? 'Consigned' : 'Owned',
+      ownerName: cam.ownerName || '',
+      ownerPhone: cam.ownerPhone || '',
+      ownerSharePercent: cam.ownerSharePercent ?? 70,
     });
     setEditingCamera(cam);
     setShowAddModal(true);
@@ -243,6 +258,10 @@ export default function EquipmentTracker({
       setValidationError('Vui lòng điền đầy đủ các trường thông tin bắt buộc (*)!');
       return;
     }
+    if (formState.ownershipType === 'Consigned' && !formState.ownerName.trim()) {
+      setValidationError('Vui lòng nhập Tên chủ máy ký gửi!');
+      return;
+    }
 
     const imageRef = formState.image || 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?auto=format&fit=crop&q=80&w=400';
     
@@ -251,7 +270,13 @@ export default function EquipmentTracker({
       ...formState,
       isPrinter: formState.category === 'Printer',
       price2Days: formState.price2Days / 2,
-      price3Days: formState.price3Days / 3
+      price3Days: formState.price3Days / 3,
+      ownershipType: formState.ownershipType,
+      ownerName: formState.ownershipType === 'Consigned' ? formState.ownerName.trim() : undefined,
+      ownerPhone: formState.ownershipType === 'Consigned' ? formState.ownerPhone.trim() : undefined,
+      ownerSharePercent: formState.ownershipType === 'Consigned'
+        ? Math.min(100, Math.max(0, Number(formState.ownerSharePercent) || 0))
+        : undefined
     };
 
     if (editingCamera) {
@@ -443,6 +468,41 @@ export default function EquipmentTracker({
             })}
           </div>
         </div>
+
+        {/* Filter theo nguồn sở hữu (Máy tiệm / Máy ký gửi ăn chia) */}
+        <div className="pt-2.5 mt-2.5 border-t border-gray-100/80 flex items-center gap-1.5 flex-wrap">
+          <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mr-1.5 select-none">
+            Nguồn máy:
+          </span>
+          {[
+            { id: 'ALL' as const, label: 'Tất cả', count: cameras.length },
+            { id: 'Owned' as const, label: 'Máy của tiệm', count: cameras.filter(c => c.ownershipType !== 'Consigned').length },
+            { id: 'Consigned' as const, label: 'Máy ký gửi (Ăn chia)', count: cameras.filter(c => c.ownershipType === 'Consigned').length },
+          ].map(opt => {
+            const active = ownershipFilter === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setOwnershipFilter(opt.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer border ${
+                  active
+                    ? opt.id === 'Consigned'
+                      ? 'bg-violet-600 border-violet-600 text-white shadow-xs'
+                      : 'bg-gray-800 border-gray-800 text-white shadow-xs'
+                    : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                }`}
+              >
+                <span>{opt.label}</span>
+                <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-extrabold ${
+                  active ? 'bg-white/20 text-white' : 'bg-gray-200/80 text-gray-600'
+                }`}>
+                  {opt.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Equipment Grid Layout */}
@@ -514,8 +574,13 @@ export default function EquipmentTracker({
               <div className="p-4 sm:p-5 space-y-3.5">
                 <div>
                   <h3 className="font-bold text-gray-900 text-sm sm:text-base hover:text-orange-600 transition-colors line-clamp-1">{cam.name}</h3>
-                  <div className="text-gray-400 font-mono text-[11px] sm:text-xs mt-0.5 flex justify-between">
+                  <div className="text-gray-400 font-mono text-[11px] sm:text-xs mt-0.5 flex justify-between items-center gap-2">
                     <span>S/N: {cam.serialNumber}</span>
+                    {cam.ownershipType === 'Consigned' && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold font-sans bg-violet-100 text-violet-800 border border-violet-200 shrink-0">
+                        Ký gửi • {cam.ownerName || 'Chủ máy'} ({cam.ownerSharePercent ?? 70}/{100 - (cam.ownerSharePercent ?? 70)})
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -1212,6 +1277,92 @@ export default function EquipmentTracker({
               )}
 
               {/* Deposit Money Option */}
+              {/* Nguồn sở hữu & Ăn chia doanh thu */}
+              <div className="bg-violet-50/60 p-3.5 rounded-xl border border-violet-200/80 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-bold text-violet-950">
+                    Nguồn sở hữu thiết bị & Ăn chia doanh thu
+                  </label>
+                  <span className="text-[10px] font-bold text-violet-700 bg-violet-100 px-2 py-0.5 rounded-full">
+                    {formState.ownershipType === 'Consigned'
+                      ? `Chủ ${formState.ownerSharePercent}% / Tiệm ${100 - formState.ownerSharePercent}%`
+                      : 'Tiệm giữ 100%'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFormState(prev => ({ ...prev, ownershipType: 'Owned' }))}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                      formState.ownershipType !== 'Consigned'
+                        ? 'bg-gray-900 text-white border-gray-900 shadow-xs'
+                        : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                    }`}
+                  >
+                    Máy của tiệm (100%)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFormState(prev => ({ ...prev, ownershipType: 'Consigned' }))}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                      formState.ownershipType === 'Consigned'
+                        ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
+                        : 'bg-white text-gray-600 border-gray-200 hover:bg-violet-50'
+                    }`}
+                  >
+                    Máy ký gửi (Ăn chia)
+                  </button>
+                </div>
+
+                {formState.ownershipType === 'Consigned' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                    <div>
+                      <label className="block text-[11px] font-bold text-violet-900 mb-1">
+                        Tên chủ máy *
+                      </label>
+                      <input
+                        type="text"
+                        value={formState.ownerName}
+                        onChange={e => setFormState(prev => ({ ...prev, ownerName: e.target.value }))}
+                        placeholder="VD: Anh Minh"
+                        className="w-full border border-violet-200 rounded-lg p-2 text-xs font-semibold bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-violet-900 mb-1">
+                        SĐT / STK đối soát
+                      </label>
+                      <input
+                        type="text"
+                        value={formState.ownerPhone}
+                        onChange={e => setFormState(prev => ({ ...prev, ownerPhone: e.target.value }))}
+                        placeholder="VD: 09xx... MB Bank"
+                        className="w-full border border-violet-200 rounded-lg p-2 text-xs font-semibold bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-violet-900 mb-1">
+                        % Chủ máy nhận
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={formState.ownerSharePercent}
+                          onChange={e => {
+                            const val = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+                            setFormState(prev => ({ ...prev, ownerSharePercent: val }));
+                          }}
+                          className="w-full border border-violet-200 rounded-lg p-2 pr-7 text-xs font-bold font-mono bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none"
+                        />
+                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-violet-700">%</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="bg-amber-50/50 p-3.5 rounded-xl border border-amber-200/80 space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-bold text-amber-950">

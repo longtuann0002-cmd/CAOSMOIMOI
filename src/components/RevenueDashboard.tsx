@@ -7,23 +7,26 @@ import {
   Calendar, FileText, Activity, Info, PieChart, ShoppingBag, 
   User, ChevronLeft, ChevronRight, BarChart3, CalendarDays, Filter,
   Camera as CameraIcon, Search, X, Clock, Layers, ArrowUpRight, CheckCircle2,
-  AlertTriangle, Phone, Zap, Check, Printer, Eye
+  AlertTriangle, Phone, Zap, Check, Printer, Eye, Users, Copy
 } from 'lucide-react';
 import { useScrollLock } from '../utils/useScrollLock';
 import { formatDMY } from '../utils/dateUtils';
 import { smartMatch } from '../utils/searchUtils';
+import { calculateContractOwnerSplit, buildConsignmentOwnerGroups } from '../utils/consignmentUtils';
 import { K57ReceiptModal } from './K57ReceiptModal';
 
 interface RevenueDashboardProps {
   contracts: RentalContract[];
   expenses: Expense[];
   cameras: Camera[];
+  onMarkOwnerSettled?: (contractIds: string[], settled: boolean) => void;
 }
 
 export default function RevenueDashboard({
   contracts,
   expenses,
-  cameras
+  cameras,
+  onMarkOwnerSettled
 }: RevenueDashboardProps) {
   // Extract all available years from contracts & expenses + current real-time year
   const availableYears = useMemo(() => {
@@ -484,7 +487,11 @@ export default function RevenueDashboard({
 
     const activeRentalsCount = filteredContracts.filter(c => c.status === 'Active' || c.status === 'Overdue').length;
     const totalExpenses = filteredExpenses.reduce((sum, e) => sum + e.amount, 0);
-    const netProfit = totalRevenue - totalExpenses;
+    const totalOwnerPayout = filteredContracts
+      .filter(c => c.status !== 'Cancelled')
+      .reduce((sum, c) => sum + calculateContractOwnerSplit(c, cameras, true).ownerPayoutTotal, 0);
+    const shopNetRevenue = totalRevenue - totalOwnerPayout;
+    const netProfit = shopNetRevenue - totalExpenses;
 
     return {
       totalRevenue,
@@ -492,9 +499,38 @@ export default function RevenueDashboard({
       totalReceivables,
       activeRentalsCount,
       totalExpenses,
+      totalOwnerPayout,
+      shopNetRevenue,
       netProfit
     };
-  }, [filteredContracts, filteredExpenses]);
+  }, [filteredContracts, filteredExpenses, cameras]);
+
+  const consignmentGroups = useMemo(() => {
+    return buildConsignmentOwnerGroups(filteredContracts, cameras);
+  }, [filteredContracts, cameras]);
+
+  const [expandedOwnerKey, setExpandedOwnerKey] = useState<string | null>(null);
+  const [copiedOwnerKey, setCopiedOwnerKey] = useState<string | null>(null);
+
+  const handleCopyOwnerStatement = (group: ReturnType<typeof buildConsignmentOwnerGroups>[number]) => {
+    const linesText = group.lines
+      .map(
+        (l, idx) =>
+          `${idx + 1}. ${l.contractCode} (${formatDMY(l.startDate)}): ${l.cameraName} - Thu ${l.allocatedRevenue.toLocaleString('vi-VN')}đ x ${l.ownerSharePercent}% = ${l.ownerPayout.toLocaleString('vi-VN')}đ [${l.ownerSettled ? 'Đã trả' : 'Chưa trả'}]`
+      )
+      .join('\n');
+    const summaryText =
+      `📊 ĐỐI SOÁT KÝ GỬI - ${group.ownerName} (${dateRange.label})\n` +
+      `• Số lượt thuê: ${group.contractCount} đơn\n` +
+      `• Tổng doanh thu khách trả: ${group.totalGrossRevenue.toLocaleString('vi-VN')}đ\n` +
+      `• Phần chủ máy nhận: ${group.totalOwnerPayout.toLocaleString('vi-VN')}đ\n` +
+      `• Đã thanh toán: ${group.settledPayout.toLocaleString('vi-VN')}đ | Còn lại: ${group.unsettledPayout.toLocaleString('vi-VN')}đ\n\n` +
+      `Chi tiết:\n${linesText}`;
+    navigator.clipboard?.writeText(summaryText).then(() => {
+      setCopiedOwnerKey(group.ownerKey);
+      setTimeout(() => setCopiedOwnerKey(null), 2000);
+    }).catch(() => {});
+  };
 
   // Comprehensive Equipment Revenue & Specific Rental Dates Computation
   const equipmentRentalAnalytics = useMemo(() => {
@@ -1511,7 +1547,11 @@ export default function RevenueDashboard({
             <span className="text-gray-500 text-[9px] sm:text-xs font-bold block uppercase tracking-wider truncate">Tổng Doanh Thu</span>
             <span className="font-mono text-xs sm:text-xl font-black text-gray-900 block truncate mt-0.5">{financials.totalRevenue.toLocaleString()} đ</span>
             <span className="text-[9px] sm:text-[10px] text-green-600 font-bold block mt-0.5 truncate">
-              {financials.totalExtraFee > 0 ? `Thực thu (gồm +${financials.totalExtraFee.toLocaleString()}đ phụ phí)` : 'Thực thu'}
+              {financials.totalOwnerPayout > 0
+                ? `Tiệm giữ: ${financials.shopNetRevenue.toLocaleString()}đ • Chia chủ: ${financials.totalOwnerPayout.toLocaleString()}đ`
+                : financials.totalExtraFee > 0
+                  ? `Thực thu (gồm +${financials.totalExtraFee.toLocaleString()}đ phụ phí)`
+                  : 'Thực thu'}
             </span>
           </div>
         </div>
@@ -1558,10 +1598,176 @@ export default function RevenueDashboard({
           <div className="min-w-0 flex-1">
             <span className="text-gray-500 text-[9px] sm:text-xs font-bold block uppercase tracking-wider truncate font-sans">Lợi Nhuận Thuần</span>
             <span className="font-mono text-xs sm:text-xl font-black text-gray-900 block truncate mt-0.5">{(financials.netProfit).toLocaleString()} đ</span>
-            <span className="text-[9px] sm:text-[10px] text-indigo-600 font-bold block mt-0.5 truncate">Tạm tính ròng</span>
+            <span className="text-[9px] sm:text-[10px] text-indigo-600 font-bold block mt-0.5 truncate">
+              {financials.totalOwnerPayout > 0 ? 'Đã trừ chia chủ & chi phí' : 'Tạm tính ròng'}
+            </span>
           </div>
         </div>
       </div>
+
+      {/* Consignment / Revenue-Sharing Owner Settlement Section */}
+      {consignmentGroups.length > 0 && (
+        <div className="bg-white border border-violet-200/80 p-3.5 sm:p-6 rounded-xl sm:rounded-2xl shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-violet-100">
+            <div>
+              <div className="flex items-center gap-2">
+                <Users className="w-5 h-5 text-violet-600 shrink-0" />
+                <h3 className="text-base sm:text-lg font-black text-gray-900 tracking-tight">
+                  Đối Soát Máy Ký Gửi / Ăn Chia ({dateRange.label})
+                </h3>
+              </div>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Tự động tách doanh thu từng món (gồm cả phụ phí & giảm giá) theo tỷ lệ ăn chia của từng chủ máy.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="px-3 py-1 rounded-xl bg-violet-50 border border-violet-200 text-xs font-bold text-violet-800">
+                Tổng chia chủ: <span className="font-mono">{financials.totalOwnerPayout.toLocaleString('vi-VN')}đ</span>
+              </span>
+              <span className="px-3 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800">
+                Tiệm thực giữ: <span className="font-mono">{financials.shopNetRevenue.toLocaleString('vi-VN')}đ</span>
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {consignmentGroups.map(group => {
+              const isExpanded = expandedOwnerKey === group.ownerKey;
+              const unsettledIds = Array.from(
+                new Set<string>(group.lines.filter(l => !l.ownerSettled).map(l => l.contractId))
+              );
+              const allIds = Array.from(new Set<string>(group.lines.map(l => l.contractId)));
+
+              return (
+                <div key={group.ownerKey} className="border border-gray-200 rounded-xl overflow-hidden bg-gray-50/40">
+                  <div className="p-3 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-black text-sm sm:text-base text-gray-900">{group.ownerName}</span>
+                        {group.ownerPhone && (
+                          <span className="text-xs font-mono text-gray-500 bg-gray-100 px-2 py-0.5 rounded-md">
+                            {group.ownerPhone}
+                          </span>
+                        )}
+                        <span className="text-[11px] font-bold text-violet-700 bg-violet-50 px-2 py-0.5 rounded-full border border-violet-200">
+                          {group.contractCount} đơn
+                        </span>
+                      </div>
+                      <div className="text-xs text-gray-500 mt-1 flex items-center gap-3 flex-wrap">
+                        <span>Tổng thu khách: <strong className="font-mono text-gray-800">{group.totalGrossRevenue.toLocaleString('vi-VN')}đ</strong></span>
+                        <span>Chủ máy nhận: <strong className="font-mono text-violet-700">{group.totalOwnerPayout.toLocaleString('vi-VN')}đ</strong></span>
+                        <span>Tiệm giữ: <strong className="font-mono text-emerald-700">{group.totalShopNet.toLocaleString('vi-VN')}đ</strong></span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      {group.unsettledPayout > 0 ? (
+                        <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-xs font-black text-amber-800 font-mono">
+                          Còn nợ: {group.unsettledPayout.toLocaleString('vi-VN')}đ
+                        </span>
+                      ) : (
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-700 flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Đã thanh toán đủ
+                        </span>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopyOwnerStatement(group)}
+                        className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-700 flex items-center gap-1 cursor-pointer"
+                        title="Copy bảng kê để gửi Zalo cho chủ máy"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>{copiedOwnerKey === group.ownerKey ? 'Đã copy!' : 'Copy Zalo'}</span>
+                      </button>
+
+                      {onMarkOwnerSettled && unsettledIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onMarkOwnerSettled(unsettledIds, true)}
+                          className="px-2.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Chốt đã trả</span>
+                        </button>
+                      )}
+
+                      {onMarkOwnerSettled && unsettledIds.length === 0 && allIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onMarkOwnerSettled(allIds, false)}
+                          className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-600 text-xs font-bold cursor-pointer"
+                        >
+                          Hoàn tác
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setExpandedOwnerKey(isExpanded ? null : group.ownerKey)}
+                        className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-xs font-bold text-gray-700 cursor-pointer"
+                      >
+                        {isExpanded ? 'Thu gọn' : `Chi tiết (${group.lines.length})`}
+                      </button>
+                    </div>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="border-t border-gray-200 overflow-x-auto">
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-gray-100/80 text-gray-600 uppercase text-[10px] font-bold">
+                          <tr>
+                            <th className="py-2 px-3">Mã đơn</th>
+                            <th className="py-2 px-3">Thiết bị</th>
+                            <th className="py-2 px-3">Khách thuê</th>
+                            <th className="py-2 px-3">Ngày thuê</th>
+                            <th className="py-2 px-3 text-right">Doanh thu món</th>
+                            <th className="py-2 px-3 text-center">Tỷ lệ</th>
+                            <th className="py-2 px-3 text-right">Trả chủ máy</th>
+                            <th className="py-2 px-3 text-center">Trạng thái</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100 bg-white">
+                          {group.lines.map((line, i) => (
+                            <tr key={`${line.contractId}-${i}`} className="hover:bg-gray-50/70">
+                              <td className="py-2 px-3 font-mono font-bold text-gray-800">{line.contractCode}</td>
+                              <td className="py-2 px-3 font-semibold text-gray-700">{line.cameraName}</td>
+                              <td className="py-2 px-3 text-gray-600">{line.customerName}</td>
+                              <td className="py-2 px-3 font-mono text-gray-500">{formatDMY(line.startDate)}</td>
+                              <td className="py-2 px-3 text-right font-mono text-gray-700">{line.allocatedRevenue.toLocaleString('vi-VN')}đ</td>
+                              <td className="py-2 px-3 text-center font-mono font-bold text-violet-700">{line.ownerSharePercent}%</td>
+                              <td className="py-2 px-3 text-right font-mono font-black text-violet-700">{line.ownerPayout.toLocaleString('vi-VN')}đ</td>
+                              <td className="py-2 px-3 text-center">
+                                {onMarkOwnerSettled ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onMarkOwnerSettled([line.contractId], !line.ownerSettled)}
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer border ${
+                                      line.ownerSettled
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                    }`}
+                                  >
+                                    {line.ownerSettled ? 'Đã trả' : 'Chưa trả'}
+                                  </button>
+                                ) : (
+                                  <span className="text-[10px] font-bold text-gray-500">
+                                    {line.ownerSettled ? 'Đã trả' : 'Chưa trả'}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Long-Term Monthly Analytics Chart & Equipment widgets */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">

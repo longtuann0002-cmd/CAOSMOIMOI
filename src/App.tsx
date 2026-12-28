@@ -32,6 +32,7 @@ import { broadcastToAllDevices, listenToCrossDeviceAlerts, initFirebaseMessaging
 import { matchContract, matchCamera, matchCustomer } from './utils/searchUtils';
 import { compressImageFile } from './utils/imageUtils';
 import { deduplicateContracts, generateNextContractCode, mergeContracts, addDeletedContractIds, removeDeletedContractIds, getDeletedContractIds, isMockContract, KNOWN_MOCK_CONTRACT_IDS } from './utils/contractUtils';
+import { enrichContractConsignmentItems } from './utils/consignmentUtils';
 import {
   AppUserProfile,
   loginWithFirebase,
@@ -1693,11 +1694,11 @@ export default function App() {
   // Operations: CONTRACTS
   const handleAddContract = (newContract: RentalContract) => {
     const nowIso = new Date().toISOString();
-    let contractToAdd: RentalContract = {
+    let contractToAdd: RentalContract = enrichContractConsignmentItems({
       ...newContract,
       createdAt: newContract.createdAt || nowIso,
       updatedAt: nowIso
-    };
+    }, camerasRef.current);
 
     // 0. Gỡ bỏ ID và mã khỏi tombstone (phòng trường hợp mã này từng bị đánh dấu xóa trước đó)
     removeDeletedContractIds([contractToAdd.id, contractToAdd.contractCode]);
@@ -1843,10 +1844,10 @@ export default function App() {
   // Cập nhật toàn diện hợp đồng (Sửa lịch, thêm/bớt thiết bị, phụ phí phát sinh)
   const handleUpdateContract = (updatedContract: RentalContract) => {
     // Nếu đơn đã hoàn tất, đảm bảo phụ phí phát sinh được cộng trực tiếp vào đã thu (doanh thu)
-    let contractToSave: RentalContract = {
+    let contractToSave: RentalContract = enrichContractConsignmentItems({
       ...updatedContract,
       updatedAt: new Date().toISOString()
-    };
+    }, camerasRef.current);
     if (contractToSave.status === 'Completed') {
       const fullTotal = (contractToSave.totalPrice || 0) + (contractToSave.extraFee || 0);
       if ((contractToSave.paidAmount || 0) < fullTotal) {
@@ -1906,6 +1907,39 @@ export default function App() {
       'Cập nhật đơn hàng thành công!',
       'success',
       `Mã hợp đồng: ${contractToSave.contractCode} | Khách: ${contractToSave.customerName}`
+    );
+  };
+
+  // Đánh dấu đã thanh toán đối soát cho chủ máy ký gửi
+  const handleMarkOwnerSettled = (contractIds: string[], settled: boolean) => {
+    if (!contractIds || contractIds.length === 0) return;
+    const idSet = new Set(contractIds);
+    const nowIso = new Date().toISOString();
+    const nextContracts = contractsRef.current.map(c => {
+      if (!idSet.has(c.id)) return c;
+      return {
+        ...c,
+        ownerSettled: settled,
+        settledAt: settled ? nowIso : undefined,
+        updatedAt: nowIso
+      };
+    });
+    contractsRef.current = nextContracts;
+    skipNextContractEffectSyncRef.current = true;
+    saveStoredData('contracts', nextContracts);
+    setContracts(nextContracts);
+
+    if (isSupabaseConfigured) {
+      safeSyncContractsToSupabase(nextContracts).catch(() => {});
+    }
+    safeSyncContractsToFirestore(nextContracts).catch(() => {});
+
+    addToast(
+      settled ? 'Đã chốt thanh toán chủ máy' : 'Đã hoàn tác trạng thái đối soát',
+      'success',
+      settled
+        ? `Đã đánh dấu thanh toán xong ${contractIds.length} đơn ký gửi.`
+        : `Đã chuyển ${contractIds.length} đơn về trạng thái chưa thanh toán.`
     );
   };
 
@@ -3700,6 +3734,7 @@ export default function App() {
                     contracts={contracts}
                     expenses={expenses}
                     cameras={cameras}
+                    onMarkOwnerSettled={handleMarkOwnerSettled}
                   />
                 ) : (
                   <div className="bg-white rounded-2xl p-8 text-center border border-gray-150 shadow-xs">

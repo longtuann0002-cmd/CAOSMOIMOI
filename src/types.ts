@@ -19,6 +19,11 @@ export interface Camera {
   printPrice1To2?: number; // Mốc 1-2 tấm: 40.000đ/tấm
   printPrice3To9?: number; // Mốc 3-9 tấm: 35.000đ/tấm
   printPrice10Plus?: number; // Mốc từ 10 tấm trở lên: 33.000đ/tấm
+  // Cấu hình máy ký gửi / ăn chia doanh thu
+  ownershipType?: 'Owned' | 'Consigned';
+  ownerName?: string;
+  ownerPhone?: string;
+  ownerSharePercent?: number; // % doanh thu trả chủ máy (0-100)
 }
 
 export type ContractStatus = 'Pending' | 'Active' | 'Completed' | 'Overdue' | 'Cancelled';
@@ -37,6 +42,10 @@ export interface RentalContract {
     dailyRate: number;
     quantity: number;
     printCount?: number; // Số tấm in nếu là máy in ảnh
+    ownershipType?: 'Owned' | 'Consigned';
+    ownerName?: string;
+    ownerPhone?: string;
+    ownerSharePercent?: number;
   }[];
   startDate: string; // YYYY-MM-DD
   endDate: string; // YYYY-MM-DD
@@ -52,6 +61,8 @@ export interface RentalContract {
   rentalRules?: string; // Lưu ý & nội quy thuê máy (có thể tùy chỉnh)
   status: ContractStatus;
   note?: string;
+  ownerSettled?: boolean; // Đã thanh toán đối soát cho chủ máy ký gửi chưa
+  settledAt?: string;
   createdAt: string;
   updatedAt?: string;
 }

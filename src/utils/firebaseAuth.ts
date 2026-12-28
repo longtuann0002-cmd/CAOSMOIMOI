@@ -168,7 +168,7 @@ async function resolveAuthorizedUser(fbUser: FirebaseUser): Promise<AppUserProfi
         username: matchedDoc.username || userEmail,
         email: userEmail,
         fullName: matchedDoc.fullName || fbUser.displayName || 'Thành viên',
-        role: matchedDoc.role === 'admin' ? 'admin' : 'staff',
+        role: (matchedDoc.role === 'admin' ? 'admin' : 'staff') as 'admin' | 'staff',
         avatar: matchedDoc.avatar || fbUser.photoURL || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=faces',
         active: matchedDoc.active !== false,
         createdAt: matchedDoc.createdAt || new Date().toISOString()
