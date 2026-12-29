@@ -1007,9 +1007,9 @@ export default function RevenueDashboard({
 
   return (
     <div className="space-y-4 sm:space-y-6 w-full max-w-full overflow-hidden">
-      {/* Top View Mode Switcher: Pill Slider gọn gàng, tinh tế chuẩn SaaS */}
-      <div className="flex items-center justify-start select-none overflow-x-auto pb-1 sm:pb-0">
-        <div className="inline-flex items-center p-1 bg-gray-200/75 rounded-xl sm:rounded-2xl border border-gray-300/60 shadow-inner gap-1 shrink-0">
+      {/* Top View Mode Switcher: Pill Slider gọn gàng, tự xuống dòng trên mobile không cần vuốt ngang */}
+      <div className="flex items-center justify-start select-none">
+        <div className="w-full sm:w-auto flex flex-wrap items-center p-1 bg-gray-200/75 rounded-xl sm:rounded-2xl border border-gray-300/60 shadow-inner gap-1">
           <button
             type="button"
             onClick={() => setDashboardViewMode('overview')}
@@ -2216,8 +2216,8 @@ export default function RevenueDashboard({
           </div>
         </div>
 
-        {/* Quick Filters Options Buttons - Horizontal Touch Scroll for Mobile */}
-        <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-3 px-3 sm:mx-0 sm:px-0 sm:flex-wrap scrollbar-none select-none">
+        {/* Quick Filters Options Buttons - Wrap cleanly on Mobile without horizontal swipe */}
+        <div className="flex flex-wrap gap-1.5 select-none">
           {timeframe.startsWith('month-') && selectedMonth !== null && (
             <button
               type="button"
