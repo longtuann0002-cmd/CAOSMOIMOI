@@ -22,6 +22,9 @@ import {
   fetchDeletedIdsFromSupabase,
   safeSyncCustomersToSupabase,
   safeSyncCamerasToSupabase,
+  safeDeleteCameraOnSupabase,
+  mergeCamerasByTimestamp,
+  addDeletedCameraIds,
   flushPendingSupabaseSyncs,
   hasPendingSupabaseSync,
   subscribeToSupabaseChanges
@@ -49,16 +52,10 @@ import {
 } from './utils/firebaseAuth';
 
 /**
- * Hợp nhất thông minh danh sách cameras: local luôn thắng, cloud chỉ bổ sung thiết bị chưa có.
- * Tránh tình trạng cloud ghi đè xóa thiết bị vừa được thêm mới ở local.
+ * Hợp nhất thông minh danh sách cameras theo `updatedAt` (chống thiết bị cũ ghi đè thiết bị vừa sửa).
  */
 function mergeCameras(local: Camera[], cloud: Camera[]): Camera[] {
-  const map = new Map<string, Camera>();
-  // Ưu tiên local trước (mới nhất, do người dùng vừa chỉnh sửa)
-  (local || []).forEach(c => { if (c && c.id) map.set(c.id, c); });
-  // Cloud chỉ bổ sung những thiết bị chưa có trong local
-  (cloud || []).forEach(c => { if (c && c.id && !map.has(c.id)) map.set(c.id, c); });
-  return Array.from(map.values());
+  return mergeCamerasByTimestamp(local, cloud);
 }
 
 
@@ -326,6 +323,8 @@ export default function App() {
   const camerasRef = useRef<Camera[]>(cameras);
   camerasRef.current = cameras;
   const skipNextContractEffectSyncRef = useRef(false);
+  const skipNextCameraEffectSyncRef = useRef(false);
+  const skipNextCustomerEffectSyncRef = useRef(false);
 
   // Active view tab state (default to 'calendar' as shown in screenshot)
   const [activeTab, setActiveTab] = useState<'calendar' | 'contracts' | 'equipment' | 'revenue' | 'customers' | 'expenses'>('calendar');
@@ -603,10 +602,25 @@ export default function App() {
           return prev;
         });
       }
-      // Đồng bộ cameras từ Supabase Realtime — dùng merge để không mất thiết bị mới
+      if (key === 'deleted_cameras' && Array.isArray(data) && data.length > 0) {
+        addDeletedCameraIds(data);
+        const delCamSet = new Set(data);
+        setCameras(prev => {
+          const next = prev.filter(c => !delCamSet.has(c.id));
+          if (next.length !== prev.length) {
+            skipNextCameraEffectSyncRef.current = true;
+            saveStoredData('cameras', next);
+            return next;
+          }
+          return prev;
+        });
+      }
+      // Đồng bộ cameras từ Supabase Realtime — merge theo updatedAt và không echo-sync ngược lại
       if (key === 'cameras' && Array.isArray(data) && data.length > 0) {
         setCameras(prev => {
           const merged = mergeCameras(prev, data);
+          if (JSON.stringify(merged) === JSON.stringify(prev)) return prev;
+          skipNextCameraEffectSyncRef.current = true;
           saveStoredData('cameras', merged);
           return merged;
         });
@@ -615,9 +629,11 @@ export default function App() {
       if (key === 'customers' && Array.isArray(data) && data.length > 0) {
         setCustomers(prev => {
           const map = new Map<string, Customer>();
-          (data || []).forEach(c => { if (c && c.id) map.set(c.id, c); });
           (prev || []).forEach(c => { if (c && c.id) map.set(c.id, c); });
+          (data || []).forEach(c => { if (c && c.id) map.set(c.id, { ...(map.get(c.id) || {}), ...c }); });
           const merged = Array.from(map.values());
+          if (JSON.stringify(merged) === JSON.stringify(prev)) return prev;
+          skipNextCustomerEffectSyncRef.current = true;
           saveStoredData('customers', merged);
           return merged;
         });
@@ -747,12 +763,22 @@ export default function App() {
   }, [loaded, pendingOrOverdueContractsCount]);
 
   const isInitialLoadRef = useRef(true);
+  const isInitialCamerasLoadRef = useRef(true);
+  const isInitialCustomersLoadRef = useRef(true);
   const isDeletingRef = useRef(false);
 
   // Sync data states to local storage and Supabase/Firestore safely (Merge-before-write)
   useEffect(() => {
     if (!loaded) return;
+    if (isInitialCamerasLoadRef.current) {
+      isInitialCamerasLoadRef.current = false;
+      return;
+    }
     saveStoredData('cameras', cameras);
+    if (skipNextCameraEffectSyncRef.current) {
+      skipNextCameraEffectSyncRef.current = false;
+      return;
+    }
     syncDataToFirestore('cameras_store', cameras);
     if (isSupabaseConfigured) {
       safeSyncCamerasToSupabase(cameras).catch(err => {
@@ -796,7 +822,15 @@ export default function App() {
 
   useEffect(() => {
     if (!loaded) return;
+    if (isInitialCustomersLoadRef.current) {
+      isInitialCustomersLoadRef.current = false;
+      return;
+    }
     saveStoredData('customers', customers);
+    if (skipNextCustomerEffectSyncRef.current) {
+      skipNextCustomerEffectSyncRef.current = false;
+      return;
+    }
     syncDataToFirestore('customers_store', customers);
     if (isSupabaseConfigured) {
       safeSyncCustomersToSupabase(customers).catch(err => {
@@ -2381,19 +2415,32 @@ export default function App() {
 
   // Operations: CAMERAS
   const handleAddCamera = (newCam: Camera) => {
-    setCameras(prev => [...prev, newCam]);
+    const camWithTs: Camera = { ...newCam, updatedAt: new Date().toISOString() };
+    setCameras(prev => [...prev, camWithTs]);
   };
 
   const handleUpdateCamera = (updatedCam: Camera) => {
-    setCameras(prev => prev.map(c => (c.id === updatedCam.id ? updatedCam : c)));
+    const camWithTs: Camera = { ...updatedCam, updatedAt: new Date().toISOString() };
+    setCameras(prev => prev.map(c => (c.id === camWithTs.id ? camWithTs : c)));
   };
 
   const handleDeleteCamera = (id: string) => {
-    setCameras(prev => prev.filter(c => c.id !== id));
+    const remaining = camerasRef.current.filter(c => c.id !== id);
+    camerasRef.current = remaining;
+    skipNextCameraEffectSyncRef.current = true;
+    saveStoredData('cameras', remaining);
+    setCameras(remaining);
+    syncDataToFirestore('cameras_store', remaining);
+    if (isSupabaseConfigured) {
+      safeDeleteCameraOnSupabase(remaining, id).catch(err => {
+        console.warn('[Supabase Delete Camera Sync] Error:', err);
+      });
+    }
   };
 
   const handleReorderCameras = (newCameras: Camera[]) => {
-    setCameras(newCameras);
+    const nowIso = new Date().toISOString();
+    setCameras(newCameras.map(c => ({ ...c, updatedAt: nowIso })));
   };
 
   // Operations: CUSTOMERS

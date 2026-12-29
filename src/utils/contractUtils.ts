@@ -341,7 +341,18 @@ export function mergeContracts(
         existing.status !== mergedItem.status ||
         existing.paidAmount !== mergedItem.paidAmount ||
         existing.depositAmount !== mergedItem.depositAmount ||
-        existing.note !== mergedItem.note
+        existing.note !== mergedItem.note ||
+        existing.totalPrice !== mergedItem.totalPrice ||
+        existing.extraFee !== mergedItem.extraFee ||
+        existing.discountPercent !== mergedItem.discountPercent ||
+        existing.startDate !== mergedItem.startDate ||
+        existing.endDate !== mergedItem.endDate ||
+        existing.customerName !== mergedItem.customerName ||
+        existing.customerPhone !== mergedItem.customerPhone ||
+        existing.ownerSettled !== mergedItem.ownerSettled ||
+        existing.settledAt !== mergedItem.settledAt ||
+        existing.updatedAt !== mergedItem.updatedAt ||
+        JSON.stringify(existing.items) !== JSON.stringify(mergedItem.items)
       ) {
         hasChanges = true;
       }

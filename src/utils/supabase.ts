@@ -25,6 +25,71 @@ export const supabase = isSupabaseConfigured
   : null;
 
 const PENDING_SYNC_KEY = 'camlease_pending_supabase_sync';
+const DELETED_CAMERAS_KEY = 'camlease_deleted_camera_ids';
+
+export function getDeletedCameraIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(DELETED_CAMERAS_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return new Set(arr.filter((x) => typeof x === 'string'));
+    }
+  } catch (_) {}
+  return new Set();
+}
+
+export function addDeletedCameraIds(ids: string[]): void {
+  try {
+    const set = getDeletedCameraIds();
+    for (const id of ids || []) {
+      if (id && typeof id === 'string') set.add(id.trim());
+    }
+    localStorage.setItem(DELETED_CAMERAS_KEY, JSON.stringify(Array.from(set)));
+  } catch (_) {}
+}
+
+export function mergeCamerasByTimestamp(local: Camera[], cloud: Camera[]): Camera[] {
+  const deletedSet = getDeletedCameraIds();
+  const map = new Map<string, Camera>();
+
+  for (const c of cloud || []) {
+    if (c && c.id && !deletedSet.has(c.id)) {
+      map.set(c.id, c);
+    }
+  }
+
+  for (const c of local || []) {
+    if (!c || !c.id || deletedSet.has(c.id)) continue;
+    const existing = map.get(c.id);
+    if (!existing) {
+      map.set(c.id, c);
+      continue;
+    }
+    const localTime = new Date(c.updatedAt || 0).getTime();
+    const cloudTime = new Date(existing.updatedAt || 0).getTime();
+    // Ưu tiên bản có updatedAt mới hơn; nếu bằng nhau hoặc chưa có updatedAt thì giữ thứ tự/local
+    if (localTime >= cloudTime) {
+      map.set(c.id, c);
+    }
+  }
+
+  // Giữ thứ tự từ local trước, sau đó mới đến các máy mới từ cloud
+  const ordered: Camera[] = [];
+  const seen = new Set<string>();
+  for (const c of local || []) {
+    if (c && c.id && !deletedSet.has(c.id) && map.has(c.id) && !seen.has(c.id)) {
+      ordered.push(map.get(c.id)!);
+      seen.add(c.id);
+    }
+  }
+  for (const [id, cam] of map.entries()) {
+    if (!seen.has(id)) {
+      ordered.push(cam);
+      seen.add(id);
+    }
+  }
+  return ordered;
+}
 
 // Per-key in-flight mutex to serialize read-modify-write operations on this device
 const keyLocks = new Map<string, Promise<any>>();
@@ -526,29 +591,57 @@ export async function safeSyncCustomersToSupabase(customers: Customer[]): Promis
 }
 
 /**
- * Đồng bộ thiết bị an toàn (Merge theo ID, chống ghi đè thiết bị mới từ máy khác).
+ * Đồng bộ thiết bị an toàn (Merge theo ID & updatedAt, chống ghi đè thiết bị mới từ máy khác).
  */
 export async function safeSyncCamerasToSupabase(cameras: Camera[]): Promise<boolean> {
   if (!supabase) return false;
   return runWithKeyLock('cameras', async () => {
     try {
-      const cloudCameras = await fetchFromSupabase('cameras');
-      const map = new Map<string, Camera>();
-      if (Array.isArray(cloudCameras)) {
-        for (const cam of cloudCameras) {
-          if (cam && cam.id) map.set(cam.id, cam);
-        }
-      }
-      for (const cam of cameras || []) {
-        if (cam && cam.id) map.set(cam.id, cam);
+      const deletedCheck = await fetchFromSupabaseIfChanged('deleted_cameras');
+      if (deletedCheck.changed && Array.isArray(deletedCheck.data) && deletedCheck.data.length > 0) {
+        addDeletedCameraIds(deletedCheck.data);
       }
 
-      const merged = Array.from(map.values());
+      const cloudCameras = await fetchFromSupabase('cameras');
+      const merged = Array.isArray(cloudCameras)
+        ? mergeCamerasByTimestamp(cameras || [], cloudCameras)
+        : (cameras || []).filter((c) => c && c.id && !getDeletedCameraIds().has(c.id));
+
       const ok = await syncToSupabase('cameras', merged);
       if (!ok) markPendingSync('cameras');
       return ok;
     } catch (err) {
       console.warn('[Supabase] safeSyncCameras failed:', err);
+      markPendingSync('cameras');
+      return false;
+    }
+  });
+}
+
+export async function safeDeleteCameraOnSupabase(
+  remainingCameras: Camera[],
+  deletedCameraId: string
+): Promise<boolean> {
+  if (!supabase) return false;
+  addDeletedCameraIds([deletedCameraId]);
+  return runWithKeyLock('cameras', async () => {
+    try {
+      const cloudDeleted = await fetchFromSupabase('deleted_cameras');
+      if (Array.isArray(cloudDeleted)) {
+        addDeletedCameraIds(cloudDeleted);
+      }
+      await syncToSupabase('deleted_cameras', Array.from(getDeletedCameraIds()));
+
+      const cloudCameras = await fetchFromSupabase('cameras');
+      const merged = Array.isArray(cloudCameras)
+        ? mergeCamerasByTimestamp(remainingCameras || [], cloudCameras)
+        : (remainingCameras || []).filter((c) => c && c.id && !getDeletedCameraIds().has(c.id));
+
+      const ok = await syncToSupabase('cameras', merged);
+      if (!ok) markPendingSync('cameras');
+      return ok;
+    } catch (err) {
+      console.warn('[Supabase] safeDeleteCamera failed:', err);
       markPendingSync('cameras');
       return false;
     }

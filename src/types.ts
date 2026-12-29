@@ -27,6 +27,7 @@ export interface Camera {
   ownerSharePercent?: number; // % doanh thu trả chủ máy (0-100)
   ownerFixedAmount?: number; // Số tiền cố định trả chủ máy cho mỗi đơn (VNĐ)
   allowOverlapBooking?: boolean; // Cho phép đặt nhiều đơn trùng ngày (dùng cho thẻ Máy thuê ngoài chung)
+  updatedAt?: string;
 }
 
 export type ContractStatus = 'Pending' | 'Active' | 'Completed' | 'Overdue' | 'Cancelled';
