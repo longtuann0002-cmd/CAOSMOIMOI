@@ -584,6 +584,28 @@ export default function App() {
         const cleanData = data.filter(
           (c: any) => c && c.id && !deletedSet.has(c.id) && !isMockContract(c)
         );
+        // Nếu phát hiện có đơn ở máy này không còn trên Supabase contracts, chủ động kiểm tra thêm deleted_contracts để xóa ngay
+        const incomingIds = new Set(cleanData.map((c: any) => c.id));
+        const hasMissingLocal = contractsRef.current.some(c => c && c.id && !incomingIds.has(c.id));
+        if (hasMissingLocal && isSupabaseConfigured) {
+          fetchFromSupabaseIfChanged('deleted_contracts')
+            .then(res => {
+              if (res.changed && Array.isArray(res.data) && res.data.length > 0) {
+                addDeletedContractIds(res.data);
+                const delSet = getDeletedContractIds();
+                setContracts(prev => {
+                  const next = prev.filter(c => !delSet.has(c.id));
+                  if (next.length !== prev.length) {
+                    skipNextContractEffectSyncRef.current = true;
+                    saveStoredData('contracts', next);
+                    return next;
+                  }
+                  return prev;
+                });
+              }
+            })
+            .catch(() => null);
+        }
         setContracts(prev => {
           if (cleanData.length === 0) {
             // Chỉ xóa sạch local nếu tất cả đơn local đều nằm trong tombstones
@@ -1532,9 +1554,17 @@ export default function App() {
     window.addEventListener('focus', handleVisibilityOrFocus);
     window.addEventListener('online', handleOnline);
 
+    // Kiểm tra nhẹ metadata updated_at mỗi 15 giây khi tab đang mở (hỗ trợ trường hợp PC & Mobile mở song song)
+    const livePollInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        handleVisibilityOrFocus();
+      }
+    }, 15000);
+
     return () => {
       if (brandChannel) brandChannel.close();
       if (profileChannel) profileChannel.close();
+      window.clearInterval(livePollInterval);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.removeEventListener('focus', handleVisibilityOrFocus);
       window.removeEventListener('online', handleOnline);
@@ -2570,7 +2600,7 @@ export default function App() {
 
       // 3. Đồng bộ xóa an toàn lên Cloud (lưu tombstones + lọc, giữ nguyên đơn mới từ thiết bị khác)
       if (isSupabaseConfigured) {
-        safeDeleteContractsOnSupabase(updatedContracts, [contractToDelete.id]).catch(err => {
+        await safeDeleteContractsOnSupabase(updatedContracts, [contractToDelete.id]).catch(err => {
           console.warn('[Supabase Delete Sync] Error:', err);
         });
       }
