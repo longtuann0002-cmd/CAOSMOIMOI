@@ -2087,6 +2087,51 @@ export default function App() {
     addToast('Đã đổi tên thiết bị trên đơn', 'success', `Đã cập nhật thành "${cleanName}".`);
   };
 
+  // Cập nhật SĐT chủ máy cho nhóm đối soát
+  const handleUpdateConsignmentOwnerPhone = (contractIds: string[], ownerKey: string, newPhone: string) => {
+    const cleanPhone = newPhone.trim();
+    if (contractIds.length === 0) return;
+    const idSet = new Set(contractIds);
+    const nowIso = new Date().toISOString();
+    const camMap = new Map<string, Camera>();
+    camerasRef.current.forEach(c => { if (c && c.id) camMap.set(c.id, c); });
+
+    const nextContracts = contractsRef.current.map(c => {
+      if (!idSet.has(c.id)) return c;
+      let changed = false;
+      const updatedItems = (c.items || []).map(item => {
+        const cam = camMap.get(item.cameraId);
+        const ownershipType = item.ownershipType ?? cam?.ownershipType ?? 'Owned';
+        if (ownershipType !== 'Consigned') return item;
+        const itemPhoneDigits = (item.ownerPhone ?? cam?.ownerPhone ?? '').replace(/\D/g, '');
+        const itemNameLower = (item.ownerName ?? cam?.ownerName ?? 'Chủ máy ký gửi').trim().toLowerCase();
+        const itemKey = itemPhoneDigits.length >= 6 ? `phone:${itemPhoneDigits}` : `name:${itemNameLower}`;
+        if (itemKey !== ownerKey) return item;
+        changed = true;
+        return {
+          ...item,
+          ownershipType: 'Consigned' as const,
+          ownerPhone: cleanPhone
+        };
+      });
+      return changed ? { ...c, items: updatedItems, updatedAt: nowIso } : c;
+    });
+
+    contractsRef.current = nextContracts;
+    skipNextContractEffectSyncRef.current = true;
+    saveStoredData('contracts', nextContracts);
+    setContracts(nextContracts);
+
+    if (isSupabaseConfigured) safeSyncContractsToSupabase(nextContracts).catch(() => {});
+    safeSyncContractsToFirestore(nextContracts).catch(() => {});
+
+    addToast(
+      'Đã cập nhật SĐT chủ máy',
+      'success',
+      cleanPhone ? `Đã lưu SĐT: ${cleanPhone}` : 'Đã xóa SĐT khỏi nhóm đối soát.'
+    );
+  };
+
   const handleUpdateContractStatus = (id: string, status: ContractStatus, note?: string, paidAmount?: number) => {
     const targetContract = contracts.find(c => c.id === id);
     let label: string = status;
@@ -3895,6 +3940,7 @@ export default function App() {
                     onUpdateConsignmentItemPayout={handleUpdateConsignmentItemPayout}
                     onRenameConsignmentOwner={handleRenameConsignmentOwner}
                     onRenameConsignmentItem={handleRenameConsignmentItem}
+                    onUpdateConsignmentOwnerPhone={handleUpdateConsignmentOwnerPhone}
                   />
                 ) : (
                   <div className="bg-white rounded-2xl p-8 text-center border border-gray-150 shadow-xs">

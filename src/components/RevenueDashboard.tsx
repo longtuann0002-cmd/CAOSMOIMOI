@@ -23,6 +23,7 @@ interface RevenueDashboardProps {
   onUpdateConsignmentItemPayout?: (contractId: string, cameraId: string, fixedAmount: number) => void;
   onRenameConsignmentOwner?: (contractIds: string[], oldOwnerName: string, newOwnerName: string) => void;
   onRenameConsignmentItem?: (contractId: string, cameraId: string, newCameraName: string) => void;
+  onUpdateConsignmentOwnerPhone?: (contractIds: string[], ownerKey: string, newPhone: string) => void;
 }
 
 export default function RevenueDashboard({
@@ -32,7 +33,8 @@ export default function RevenueDashboard({
   onMarkOwnerSettled,
   onUpdateConsignmentItemPayout,
   onRenameConsignmentOwner,
-  onRenameConsignmentItem
+  onRenameConsignmentItem,
+  onUpdateConsignmentOwnerPhone
 }: RevenueDashboardProps) {
   // Extract all available years from contracts & expenses + current real-time year
   const availableYears = useMemo(() => {
@@ -523,6 +525,8 @@ export default function RevenueDashboard({
   const [editingOwnerName, setEditingOwnerName] = useState<string>('');
   const [editingItemNameKey, setEditingItemNameKey] = useState<string | null>(null);
   const [editingItemNameValue, setEditingItemNameValue] = useState<string>('');
+  const [editingPhoneKey, setEditingPhoneKey] = useState<string | null>(null);
+  const [editingPhoneValue, setEditingPhoneValue] = useState<string>('');
 
   const handleCopyOwnerStatement = (group: ReturnType<typeof buildConsignmentOwnerGroups>[number]) => {
     const linesText = group.lines
@@ -532,7 +536,11 @@ export default function RevenueDashboard({
             l.ownerShareType === 'Fixed'
               ? `Cố định ${l.ownerFixedAmount.toLocaleString('vi-VN')}đ/đơn`
               : `x ${l.ownerSharePercent}%`;
-          return `${idx + 1}. ${l.contractCode} (${formatDMY(l.startDate)}): ${l.cameraName} - Thu ${l.allocatedRevenue.toLocaleString('vi-VN')}đ (${shareText}) = ${l.ownerPayout.toLocaleString('vi-VN')}đ [${l.ownerSettled ? 'Đã trả' : 'Chưa trả'}]`;
+          const dateLabel =
+            l.endDate && l.endDate !== l.startDate
+              ? `${formatDMY(l.startDate)} → ${formatDMY(l.endDate)}`
+              : formatDMY(l.startDate);
+          return `${idx + 1}. ${l.contractCode} (${dateLabel}): ${l.cameraName} - Thu ${l.allocatedRevenue.toLocaleString('vi-VN')}đ (${shareText}) = ${l.ownerPayout.toLocaleString('vi-VN')}đ [${l.ownerSettled ? 'Đã trả' : 'Chưa trả'}]`;
         }
       )
       .join('\n');
@@ -1719,10 +1727,60 @@ export default function RevenueDashboard({
                             )}
                           </div>
                         )}
-                        {group.ownerPhone && (
-                          <span className="text-xs font-mono text-gray-500 bg-gray-100 px-2 py-0.5 rounded-md">
-                            {group.ownerPhone}
-                          </span>
+                        {editingPhoneKey === group.ownerKey && onUpdateConsignmentOwnerPhone ? (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              onUpdateConsignmentOwnerPhone(allIds, group.ownerKey, editingPhoneValue);
+                              setEditingPhoneKey(null);
+                            }}
+                            className="inline-flex items-center gap-1"
+                          >
+                            <input
+                              type="tel"
+                              autoFocus
+                              value={editingPhoneValue}
+                              onChange={(e) => setEditingPhoneValue(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') setEditingPhoneKey(null);
+                              }}
+                              onFocus={(e) => e.target.select()}
+                              className="w-32 px-2 py-0.5 text-xs font-mono border border-violet-400 rounded-md bg-violet-50 text-gray-900 focus:outline-none focus:ring-1 focus:ring-violet-500"
+                              placeholder="Nhập SĐT..."
+                            />
+                            <button
+                              type="submit"
+                              className="px-2 py-0.5 rounded-md bg-violet-600 text-white text-[11px] font-bold hover:bg-violet-700 cursor-pointer"
+                            >
+                              Lưu
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingPhoneKey(null)}
+                              className="px-1.5 py-0.5 rounded-md bg-gray-100 text-gray-600 text-[11px] font-bold hover:bg-gray-200 cursor-pointer"
+                            >
+                              Hủy
+                            </button>
+                          </form>
+                        ) : onUpdateConsignmentOwnerPhone ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPhoneKey(group.ownerKey);
+                              setEditingPhoneValue(group.ownerPhone || '');
+                            }}
+                            className="inline-flex items-center gap-1 text-xs font-mono text-gray-600 hover:text-violet-700 bg-gray-100 hover:bg-violet-50 px-2 py-0.5 rounded-md border border-transparent hover:border-violet-200 cursor-pointer transition"
+                            title="Bấm để sửa / thêm SĐT chủ máy"
+                          >
+                            <span>{group.ownerPhone || '+ Thêm SĐT'}</span>
+                            <span className="text-[10px] text-violet-500 font-sans">✎</span>
+                          </button>
+                        ) : (
+                          group.ownerPhone && (
+                            <span className="text-xs font-mono text-gray-500 bg-gray-100 px-2 py-0.5 rounded-md">
+                              {group.ownerPhone}
+                            </span>
+                          )
                         )}
                         <span className="text-[11px] font-bold text-violet-700 bg-violet-50 px-2 py-0.5 rounded-full border border-violet-200">
                           {group.contractCount} đơn
@@ -1860,7 +1918,11 @@ export default function RevenueDashboard({
                                 })()}
                               </td>
                               <td className="py-2 px-3 text-gray-600">{line.customerName}</td>
-                              <td className="py-2 px-3 font-mono text-gray-500">{formatDMY(line.startDate)}</td>
+                              <td className="py-2 px-3 font-mono text-gray-500 whitespace-nowrap">
+                                {line.endDate && line.endDate !== line.startDate
+                                  ? `${formatDMY(line.startDate)} → ${formatDMY(line.endDate)}`
+                                  : formatDMY(line.startDate)}
+                              </td>
                               <td className="py-2 px-3 text-right font-mono text-gray-700">{line.allocatedRevenue.toLocaleString('vi-VN')}đ</td>
                               <td className="py-2 px-3 text-center font-mono font-bold text-violet-700">
                                 {line.ownerShareType === 'Fixed'
