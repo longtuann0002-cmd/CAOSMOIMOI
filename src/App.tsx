@@ -716,13 +716,15 @@ export default function App() {
     });
 
     const unsubFirestoreContracts = subscribeToFirestoreDoc('contracts_store', (remoteList) => {
-      if (isDeletingRef.current) return;
+      // Khi Supabase là nguồn đồng bộ chính, không để Firestore contracts_store gộp ngược đơn cũ đã xóa
+      if (isSupabaseConfigured || isDeletingRef.current) return;
       if (Array.isArray(remoteList)) {
         const deletedSet = getDeletedContractIds();
         const cleanRemote = remoteList.filter(c => c && c.id && !deletedSet.has(c.id) && !isMockContract(c));
         setContracts(prev => {
           const { merged, hasChanges } = mergeContracts(prev, cleanRemote);
           if (hasChanges) {
+            skipNextContractEffectSyncRef.current = true;
             saveStoredData('contracts', merged);
             return merged;
           }
@@ -2593,24 +2595,26 @@ export default function App() {
     try {
       // 1. Ghi nhận ID vào danh sách đã xóa vĩnh viễn (Tombstones theo ID duy nhất)
       addDeletedContractIds([contractToDelete.id]);
-      await syncDataToFirestore('deleted_contracts_store', Array.from(getDeletedContractIds()));
 
-      // 2. Xóa khỏi danh sách và lưu vào LocalStorage
+      // 2. Xóa khỏi danh sách và lưu vào LocalStorage ngay lập tức
       const updatedContracts = contractsRef.current.filter(c => c.id !== id);
       contractsRef.current = updatedContracts;
       skipNextContractEffectSyncRef.current = true;
       setContracts(updatedContracts);
       saveStoredData('contracts', updatedContracts);
 
-      // 3. Đồng bộ xóa an toàn lên Cloud (lưu tombstones + lọc, giữ nguyên đơn mới từ thiết bị khác)
-      if (isSupabaseConfigured) {
-        await safeDeleteContractsOnSupabase(updatedContracts, [contractToDelete.id]).catch(err => {
-          console.warn('[Supabase Delete Sync] Error:', err);
-        });
-      }
-      await forceSyncContractsToFirestore(updatedContracts).catch(err => {
-        console.warn('[Firestore Delete Sync] Error:', err);
-      });
+      // 3. Đồng bộ xóa lên Supabase & Firestore SONG SONG (không để Firestore chặn trước Supabase)
+      await Promise.allSettled([
+        isSupabaseConfigured
+          ? safeDeleteContractsOnSupabase(updatedContracts, [contractToDelete.id]).catch(err => {
+              console.warn('[Supabase Delete Sync] Error:', err);
+            })
+          : Promise.resolve(),
+        syncDataToFirestore('deleted_contracts_store', Array.from(getDeletedContractIds())).catch(() => null),
+        forceSyncContractsToFirestore(updatedContracts).catch(err => {
+          console.warn('[Firestore Delete Sync] Error:', err);
+        })
+      ]);
 
       // 4. Phát tín hiệu realtime tới mọi thiết bị khác để đồng bộ xóa tức thì
       await broadcastToAllDevices(
@@ -2699,25 +2703,28 @@ export default function App() {
 
     try {
       // 1. Ghi nhận toàn bộ ID vào danh sách đã xóa vĩnh viễn (Tombstones theo ID)
-      addDeletedContractIds(contractsToDelete.map(c => c.id));
-      await syncDataToFirestore('deleted_contracts_store', Array.from(getDeletedContractIds()));
+      const deletedIds = contractsToDelete.map(c => c.id);
+      addDeletedContractIds(deletedIds);
 
-      // 2. Xóa khỏi danh sách và lưu vào LocalStorage
+      // 2. Xóa khỏi danh sách và lưu vào LocalStorage ngay lập tức
       const updatedContracts = contractsRef.current.filter(c => !idSet.has(c.id));
       contractsRef.current = updatedContracts;
       skipNextContractEffectSyncRef.current = true;
       setContracts(updatedContracts);
       saveStoredData('contracts', updatedContracts);
 
-      // 3. Đồng bộ xóa an toàn lên Cloud (lưu tombstones + lọc, giữ nguyên đơn mới từ thiết bị khác)
-      if (isSupabaseConfigured) {
-        await safeDeleteContractsOnSupabase(updatedContracts, contractsToDelete.map(c => c.id)).catch(err => {
-          console.warn('[Supabase Bulk Delete Sync] Error:', err);
-        });
-      }
-      await forceSyncContractsToFirestore(updatedContracts).catch(err => {
-        console.warn('[Firestore Bulk Delete Sync] Error:', err);
-      });
+      // 3. Đồng bộ xóa lên Supabase & Firestore SONG SONG (không để Firestore chặn trước Supabase)
+      await Promise.allSettled([
+        isSupabaseConfigured
+          ? safeDeleteContractsOnSupabase(updatedContracts, deletedIds).catch(err => {
+              console.warn('[Supabase Bulk Delete Sync] Error:', err);
+            })
+          : Promise.resolve(),
+        syncDataToFirestore('deleted_contracts_store', Array.from(getDeletedContractIds())).catch(() => null),
+        forceSyncContractsToFirestore(updatedContracts).catch(err => {
+          console.warn('[Firestore Bulk Delete Sync] Error:', err);
+        })
+      ]);
 
       // 4. Phát tín hiệu realtime tới mọi thiết bị khác
       await broadcastToAllDevices(
