@@ -1819,6 +1819,113 @@ export default function App() {
     }
   };
 
+  // Tải 100% dữ liệu chuẩn từ Cloud về thiết bị hiện tại (xóa cache cũ trên máy này, KHÔNG đẩy ngược lên Cloud)
+  const handleForcePullFromCloud = async () => {
+    if (isSyncingCloud) return;
+    if (!window.confirm('Thao tác này sẽ XÓA bộ nhớ đệm cũ trên thiết bị hiện tại và tải lại 100% dữ liệu chuẩn đang lưu trên Cloud về máy này (không làm thay đổi dữ liệu trên Cloud). Tiếp tục?')) {
+      return;
+    }
+
+    setIsSyncingCloud(true);
+    addToast('Đang tải chuẩn từ Cloud...', 'info', 'Đang xóa cache cũ trên máy này và tải lại dữ liệu mới nhất.');
+
+    try {
+      const [
+        cloudDeletedSb,
+        cloudDeletedFs,
+        cloudDeletedCamSb,
+        cloudContracts,
+        cloudCameras,
+        cloudCustomers,
+        cloudExpenses,
+        cloudBrand
+      ] = await Promise.all([
+        isSupabaseConfigured ? fetchDeletedIdsFromSupabase().catch(() => null) : Promise.resolve(null),
+        fetchDataFromFirestore('deleted_contracts_store').catch(() => null),
+        isSupabaseConfigured ? fetchFromSupabase('deleted_cameras').catch(() => null) : Promise.resolve(null),
+        isSupabaseConfigured ? fetchFromSupabase('contracts').catch(() => null) : fetchFullContractsFromFirestore().catch(() => null),
+        isSupabaseConfigured ? fetchFromSupabase('cameras').catch(() => null) : fetchDataFromFirestore('cameras_store').catch(() => null),
+        isSupabaseConfigured ? fetchFromSupabase('customers').catch(() => null) : fetchDataFromFirestore('customers_store').catch(() => null),
+        isSupabaseConfigured ? fetchFromSupabase('expenses').catch(() => null) : fetchDataFromFirestore('expenses_store').catch(() => null),
+        isSupabaseConfigured ? fetchFromSupabase('brand_settings').catch(() => null) : fetchDataFromFirestore('brand_settings_store').catch(() => null)
+      ]);
+
+      // Reset tombstones local rồi nạp lại từ Cloud
+      try {
+        localStorage.removeItem('camlease_deleted_contracts');
+        localStorage.removeItem('camlease_deleted_cameras');
+      } catch (_) {}
+      if (Array.isArray(cloudDeletedSb) && cloudDeletedSb.length > 0) addDeletedContractIds(cloudDeletedSb);
+      if (Array.isArray(cloudDeletedFs) && cloudDeletedFs.length > 0) addDeletedContractIds(cloudDeletedFs);
+      if (Array.isArray(cloudDeletedCamSb) && cloudDeletedCamSb.length > 0) addDeletedCameraIds(cloudDeletedCamSb);
+
+      const deletedContractSet = getDeletedContractIds();
+      const deletedCamSet = getDeletedCameraIds();
+
+      let nextContractsCount = contractsRef.current.length;
+      if (Array.isArray(cloudContracts)) {
+        const cleanContracts = (cloudContracts as RentalContract[])
+          .map(c => ({ ...c, note: cleanSystemNote(c.note) }))
+          .filter(c => c && c.id && !deletedContractSet.has(c.id) && !isMockContract(c));
+        skipNextContractEffectSyncRef.current = true;
+        contractsRef.current = cleanContracts;
+        setContracts(cleanContracts);
+        saveStoredData('contracts', cleanContracts);
+        nextContractsCount = cleanContracts.length;
+      }
+
+      if (Array.isArray(cloudCameras)) {
+        const cleanCameras = (cloudCameras as Camera[]).filter(c => c && c.id && !deletedCamSet.has(c.id));
+        skipNextCameraEffectSyncRef.current = true;
+        camerasRef.current = cleanCameras;
+        setCameras(cleanCameras);
+        saveStoredData('cameras', cleanCameras);
+      }
+
+      if (Array.isArray(cloudCustomers)) {
+        const cleanCusts = (cloudCustomers as Customer[]).filter(
+          c => c && c.id && !['cust-1', 'cust-2', 'cust-3', 'cust-4'].includes(c.id)
+        );
+        skipNextCustomerEffectSyncRef.current = true;
+        customersRef.current = cleanCusts;
+        setCustomers(cleanCusts);
+        saveStoredData('customers', cleanCusts);
+      }
+
+      if (Array.isArray(cloudExpenses)) {
+        const cleanExps = (cloudExpenses as Expense[]).filter(
+          e => e && e.id && !e.id.startsWith('mock-exp-') && !/^exp-[1-9]$/.test(e.id)
+        );
+        skipNextExpenseEffectSyncRef.current = true;
+        setExpenses(cleanExps);
+        saveStoredData('expenses', cleanExps);
+      }
+
+      if (cloudBrand) {
+        if (cloudBrand.logoText !== undefined) setLogoText(cloudBrand.logoText);
+        if (cloudBrand.logoFontSize !== undefined) setLogoFontSize(cloudBrand.logoFontSize);
+        if (cloudBrand.logoSubtitle !== undefined) setLogoSubtitle(cloudBrand.logoSubtitle);
+        if (cloudBrand.logoSubtitleCase !== undefined) setLogoSubtitleCase(cloudBrand.logoSubtitleCase);
+        if (cloudBrand.logoSubtitleFontSize !== undefined) setLogoSubtitleFontSize(cloudBrand.logoSubtitleFontSize);
+        if (cloudBrand.logoIconType !== undefined) setLogoIconType(cloudBrand.logoIconType);
+        if (cloudBrand.logoIconColor !== undefined) setLogoIconColor(cloudBrand.logoIconColor);
+        if (cloudBrand.logoBase64 !== undefined) setLogoBase64(cloudBrand.logoBase64);
+        if (cloudBrand.accountSectionTitle !== undefined) setAccountSectionTitle(cloudBrand.accountSectionTitle);
+      }
+
+      addToast(
+        'Đã tải chuẩn từ Cloud!',
+        'success',
+        `Đã làm mới dữ liệu máy này theo Cloud (${nextContractsCount} hợp đồng).`
+      );
+    } catch (err: any) {
+      console.error('[Force Pull Cloud Error]:', err);
+      addToast('Lỗi tải dữ liệu Cloud', 'error', err?.message || 'Không thể kết nối đến máy chủ.');
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  };
+
   // Operations: CONTRACTS
   const handleAddContract = (newContract: RentalContract) => {
     const nowIso = new Date().toISOString();
@@ -5356,6 +5463,37 @@ export default function App() {
             {/* Modal Content - Scrollable */}
             <div className="p-6 overflow-y-auto space-y-6">
               
+              {/* 0. ĐỒNG BỘ CLOUD ĐA THIẾT BỊ */}
+              <div className="space-y-3">
+                <h4 className="text-xs font-black text-gray-400 uppercase tracking-widest border-b border-gray-100 pb-2 flex items-center gap-1.5">
+                  <RefreshCw className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Đồng bộ Cloud đa thiết bị</span>
+                </h4>
+                <p className="text-xs text-gray-500">
+                  Nếu điện thoại hoặc máy khác còn sót đơn cũ đã xóa, hãy bấm <b>Tải chuẩn từ Cloud</b> để xóa bộ nhớ đệm trên máy này và lấy 100% dữ liệu chuẩn từ máy chủ.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <button
+                    type="button"
+                    disabled={isSyncingCloud}
+                    onClick={handleManualCloudSync}
+                    className="flex items-center justify-center gap-2 p-3 border border-emerald-200 bg-emerald-50/40 hover:bg-emerald-50 rounded-xl transition cursor-pointer text-xs font-bold text-emerald-800 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-4 h-4 shrink-0 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+                    <span>Đồng bộ 2 chiều (Gộp Cloud)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSyncingCloud}
+                    onClick={handleForcePullFromCloud}
+                    className="flex items-center justify-center gap-2 p-3 border border-orange-200 bg-orange-50/50 hover:bg-orange-100/60 rounded-xl transition cursor-pointer text-xs font-bold text-orange-800 disabled:opacity-50"
+                  >
+                    <Download className="w-4 h-4 shrink-0" />
+                    <span>Tải chuẩn từ Cloud (Xóa cache máy này)</span>
+                  </button>
+                </div>
+              </div>
+
               {/* 1. TẢI VỀ & NHẬP TỆP SAO LƯU */}
               <div className="space-y-3">
                 <h4 className="text-xs font-black text-gray-400 uppercase tracking-widest border-b border-gray-100 pb-2 flex items-center gap-1.5">
