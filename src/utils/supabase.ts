@@ -1,5 +1,5 @@
 import { createClient, RealtimeChannel } from '@supabase/supabase-js';
-import { mergeContracts, getDeletedContractIds, addDeletedContractIds, isMockContract } from './contractUtils';
+import { mergeContracts, getDeletedContractIds, addDeletedContractIds, isMockContract, pruneContractsDeletedOnCloud, markContractsAsCloudSynced, removeCloudSyncedContractIds } from './contractUtils';
 import { RentalContract, Customer, Camera } from '../types';
 
 // Retrieve Supabase environment credentials using safe typing
@@ -392,10 +392,11 @@ export async function safeSyncContractsToSupabase(
           (c) => c && c.id && !deletedSet.has(c.id) && !isMockContract(c)
         );
 
-        if (row.exists && Array.isArray(row.value) && row.value.length > 0) {
+        if (row.exists && Array.isArray(row.value)) {
           const cleanCloud = row.value.filter(
             (c: any) => c && c.id && !deletedSet.has(c.id) && !isMockContract(c)
           );
+          finalContracts = pruneContractsDeletedOnCloud(finalContracts, cleanCloud);
           const { merged } = mergeContracts(finalContracts, cleanCloud);
           finalContracts = merged;
         }
@@ -424,6 +425,7 @@ export async function safeSyncContractsToSupabase(
 
           lastSeenUpdatedAt.set('contracts', nextUpdatedAt);
           lastSyncedSerialized.set('contracts', serialized);
+          markContractsAsCloudSynced(finalContracts);
           clearPendingSync('contracts');
           return { success: true, mergedContracts: finalContracts };
         }
@@ -448,6 +450,7 @@ export async function safeSyncContractsToSupabase(
         if (updatedRows && updatedRows.length > 0) {
           lastSeenUpdatedAt.set('contracts', nextUpdatedAt);
           lastSyncedSerialized.set('contracts', serialized);
+          markContractsAsCloudSynced(finalContracts);
           clearPendingSync('contracts');
           return { success: true, mergedContracts: finalContracts };
         }
@@ -502,6 +505,7 @@ export async function safeDeleteContractsOnSupabase(
 ): Promise<{ success: boolean; mergedContracts: RentalContract[] }> {
   if (!supabase) return { success: false, mergedContracts: remainingLocalContracts };
 
+  removeCloudSyncedContractIds(deletedIds);
   await syncDeletedIdsToSupabase(deletedIds);
 
   return runWithKeyLock('contracts', async () => {
@@ -519,13 +523,15 @@ export async function safeDeleteContractsOnSupabase(
         finalContracts = mergeContracts(finalContracts, cleanCloud).merged;
       }
 
+      const nextUpdatedAt = new Date().toISOString();
+      const serialized = JSON.stringify(finalContracts);
       const { error } = await supabase
         .from('camlease_store')
         .upsert(
           {
             key: 'contracts',
-            value: JSON.stringify(finalContracts),
-            updated_at: new Date().toISOString()
+            value: serialized,
+            updated_at: nextUpdatedAt
           },
           { onConflict: 'key' }
         );
@@ -536,6 +542,9 @@ export async function safeDeleteContractsOnSupabase(
         return { success: false, mergedContracts: remainingLocalContracts };
       }
 
+      lastSeenUpdatedAt.set('contracts', nextUpdatedAt);
+      lastSyncedSerialized.set('contracts', serialized);
+      markContractsAsCloudSynced(finalContracts);
       clearPendingSync('contracts');
       return { success: true, mergedContracts: finalContracts };
     } catch (err) {

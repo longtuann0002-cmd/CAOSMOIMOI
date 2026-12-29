@@ -35,7 +35,7 @@ import { sendOrderCreatedNotification, checkAndTriggerMorningBriefing, showPushN
 import { broadcastToAllDevices, listenToCrossDeviceAlerts, initFirebaseMessaging, syncContractsToCloud, registerDeviceFCMToken, fetchFullContractsFromFirestore, safeSyncContractsToFirestore, forceSyncContractsToFirestore, syncDataToFirestore, fetchDataFromFirestore, subscribeToFirestoreDoc } from './utils/firebasePush';
 import { matchContract, matchCamera, matchCustomer } from './utils/searchUtils';
 import { compressImageFile } from './utils/imageUtils';
-import { deduplicateContracts, generateNextContractCode, mergeContracts, addDeletedContractIds, removeDeletedContractIds, getDeletedContractIds, isMockContract, KNOWN_MOCK_CONTRACT_IDS } from './utils/contractUtils';
+import { deduplicateContracts, generateNextContractCode, mergeContracts, addDeletedContractIds, removeDeletedContractIds, getDeletedContractIds, isMockContract, KNOWN_MOCK_CONTRACT_IDS, pruneContractsDeletedOnCloud, markContractsAsCloudSynced } from './utils/contractUtils';
 import { enrichContractConsignmentItems } from './utils/consignmentUtils';
 import {
   AppUserProfile,
@@ -607,9 +607,9 @@ export default function App() {
             .catch(() => null);
         }
         setContracts(prev => {
+          const prunedPrev = pruneContractsDeletedOnCloud(prev, cleanData);
           if (cleanData.length === 0) {
-            // Chỉ xóa sạch local nếu tất cả đơn local đều nằm trong tombstones
-            const remaining = prev.filter(c => !deletedSet.has(c.id));
+            const remaining = prunedPrev.filter(c => !deletedSet.has(c.id));
             if (remaining.length !== prev.length) {
               skipNextContractEffectSyncRef.current = true;
               saveStoredData('contracts', remaining);
@@ -617,8 +617,8 @@ export default function App() {
             }
             return prev;
           }
-          const { merged, hasChanges } = mergeContracts(prev, cleanData);
-          if (hasChanges) {
+          const { merged, hasChanges } = mergeContracts(prunedPrev, cleanData);
+          if (prunedPrev.length !== prev.length || hasChanges) {
             skipNextContractEffectSyncRef.current = true;
             saveStoredData('contracts', merged);
             return merged;
@@ -1226,11 +1226,12 @@ export default function App() {
           hasMockContractsInCloud = cloudContracts.some(c => isMockContract(c));
         }
 
-        if (cloudContracts && Array.isArray(cloudContracts) && cloudContracts.length > 0) {
+        if (cloudContracts && Array.isArray(cloudContracts)) {
           const rawContracts = (cloudContracts as RentalContract[])
             .map(c => ({ ...c, note: cleanSystemNote(c.note) }))
             .filter(c => !isMockContract(c));
-          const { merged, addedCount } = mergeContracts(localContracts, rawContracts);
+          const prunedLocal = pruneContractsDeletedOnCloud(localContracts, rawContracts);
+          const { merged, addedCount } = mergeContracts(prunedLocal, rawContracts);
           setContracts(merged);
           saveStoredData('contracts', merged);
 
@@ -1513,13 +1514,14 @@ export default function App() {
             cloudContracts = await fetchFullContractsFromFirestore().catch(() => null);
           }
 
-          if (cloudContracts && Array.isArray(cloudContracts) && cloudContracts.length > 0) {
+          if (cloudContracts && Array.isArray(cloudContracts)) {
             const rawContracts = (cloudContracts as RentalContract[])
               .map(c => ({ ...c, note: cleanSystemNote(c.note) }))
               .filter(c => !isMockContract(c) && !currentDeletedSet.has(c.id));
             setContracts(prev => {
-              const { merged, hasChanges } = mergeContracts(prev, rawContracts);
-              if (hasChanges) {
+              const prunedPrev = pruneContractsDeletedOnCloud(prev, rawContracts);
+              const { merged, hasChanges } = mergeContracts(prunedPrev, rawContracts);
+              if (prunedPrev.length !== prev.length || hasChanges) {
                 skipNextContractEffectSyncRef.current = true;
                 saveStoredData('contracts', merged);
                 return merged;
@@ -1880,10 +1882,11 @@ export default function App() {
         isSupabaseConfigured ? fetchFromSupabase('brand_settings').catch(() => null) : fetchDataFromFirestore('brand_settings_store').catch(() => null)
       ]);
 
-      // Reset tombstones local rồi nạp lại từ Cloud
+      // Reset tombstones & cloud-synced IDs local rồi nạp lại từ Cloud
       try {
         localStorage.removeItem('camlease_deleted_contracts');
         localStorage.removeItem('camlease_deleted_cameras');
+        localStorage.removeItem('camlease_cloud_synced_contract_ids');
       } catch (_) {}
       if (Array.isArray(cloudDeletedSb) && cloudDeletedSb.length > 0) addDeletedContractIds(cloudDeletedSb);
       if (Array.isArray(cloudDeletedFs) && cloudDeletedFs.length > 0) addDeletedContractIds(cloudDeletedFs);
@@ -1901,6 +1904,7 @@ export default function App() {
         contractsRef.current = cleanContracts;
         setContracts(cleanContracts);
         saveStoredData('contracts', cleanContracts);
+        markContractsAsCloudSynced(cleanContracts);
         nextContractsCount = cleanContracts.length;
       }
 
@@ -2707,7 +2711,7 @@ export default function App() {
 
       // 3. Đồng bộ xóa an toàn lên Cloud (lưu tombstones + lọc, giữ nguyên đơn mới từ thiết bị khác)
       if (isSupabaseConfigured) {
-        safeDeleteContractsOnSupabase(updatedContracts, contractsToDelete.map(c => c.id)).catch(err => {
+        await safeDeleteContractsOnSupabase(updatedContracts, contractsToDelete.map(c => c.id)).catch(err => {
           console.warn('[Supabase Bulk Delete Sync] Error:', err);
         });
       }

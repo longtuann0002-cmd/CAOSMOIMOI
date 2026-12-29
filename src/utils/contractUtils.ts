@@ -134,6 +134,84 @@ export function deduplicateContracts(contracts: RentalContract[]): {
 }
 
 const DELETED_CONTRACTS_KEY = 'camlease_deleted_contract_ids';
+const CLOUD_SYNCED_CONTRACTS_KEY = 'camlease_cloud_synced_contract_ids';
+
+export function getCloudSyncedContractIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(CLOUD_SYNCED_CONTRACTS_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        return new Set(arr.filter((x): x is string => typeof x === 'string' && x.trim().length > 0));
+      }
+    }
+  } catch (_) {}
+  return new Set();
+}
+
+export function markContractsAsCloudSynced(contractsOrIds: (RentalContract | string)[]): void {
+  try {
+    const set = getCloudSyncedContractIds();
+    let changed = false;
+    for (const item of contractsOrIds || []) {
+      const id = typeof item === 'string' ? item : item?.id;
+      if (id && typeof id === 'string' && !set.has(id.trim())) {
+        set.add(id.trim());
+        changed = true;
+      }
+    }
+    if (changed) {
+      localStorage.setItem(CLOUD_SYNCED_CONTRACTS_KEY, JSON.stringify(Array.from(set)));
+    }
+  } catch (_) {}
+}
+
+export function removeCloudSyncedContractIds(ids: string[]): void {
+  try {
+    const set = getCloudSyncedContractIds();
+    let changed = false;
+    for (const id of ids || []) {
+      if (id && set.has(id.trim())) {
+        set.delete(id.trim());
+        changed = true;
+      }
+    }
+    if (changed) {
+      localStorage.setItem(CLOUD_SYNCED_CONTRACTS_KEY, JSON.stringify(Array.from(set)));
+    }
+  } catch (_) {}
+}
+
+/**
+ * Xóa các đơn local ĐÃ TỪNG đồng bộ lên Cloud nhưng nay không còn trên Cloud nữa (do máy khác vừa xóa),
+ * trong khi vẫn bảo toàn 100% các đơn mới tạo offline (chưa từng nằm trong CLOUD_SYNCED_CONTRACTS_KEY).
+ */
+export function pruneContractsDeletedOnCloud(
+  localList: RentalContract[],
+  cloudList: RentalContract[]
+): RentalContract[] {
+  const syncedSet = getCloudSyncedContractIds();
+  const cloudIdSet = new Set(
+    (cloudList || []).filter(c => c && c.id).map(c => c.id)
+  );
+
+  const deletedOnCloud: string[] = [];
+  const pruned = (localList || []).filter(c => {
+    if (!c || !c.id) return false;
+    if (syncedSet.has(c.id) && !cloudIdSet.has(c.id)) {
+      deletedOnCloud.push(c.id);
+      return false;
+    }
+    return true;
+  });
+
+  if (deletedOnCloud.length > 0) {
+    addDeletedContractIds(deletedOnCloud);
+    removeCloudSyncedContractIds(deletedOnCloud);
+  }
+  markContractsAsCloudSynced(cloudList || []);
+  return pruned;
+}
 
 /**
  * Lấy danh sách ID và Mã hợp đồng đã bị người dùng xóa vĩnh viễn (Tombstones).
