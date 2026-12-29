@@ -643,6 +643,7 @@ export default function ContractManager({
     customerDocType: 'CCCD' as const,
     customerDocNote: '',
     selectedCameraIds: [] as string[],
+    externalItems: [] as { id: string; cameraName: string; customerPrice: number; ownerName: string; ownerPayout: number }[],
     printCounts: {} as Record<string, number>,
     customOwnerPayouts: {} as Record<string, number>,
     customItemNames: {} as Record<string, string>,
@@ -945,8 +946,9 @@ export default function ContractManager({
     });
 
     const camerasCost = newContractForm.is6Hours ? regularDailyTotal : regularDailyTotal * calculatedDays;
-    return camerasCost + printerTotal;
-  }, [newContractForm.selectedCameraIds, newContractForm.printCounts, calculatedDays, newContractForm.is6Hours, cameras]);
+    const externalTotal = (newContractForm.externalItems || []).reduce((sum, ext) => sum + (ext.customerPrice || 0), 0);
+    return camerasCost + printerTotal + externalTotal;
+  }, [newContractForm.selectedCameraIds, newContractForm.externalItems, newContractForm.printCounts, calculatedDays, newContractForm.is6Hours, cameras]);
 
   const calculatedTotal = useMemo(() => {
     if (newContractForm.customFinalPrice !== null && newContractForm.customFinalPrice !== undefined) {
@@ -999,8 +1001,8 @@ export default function ContractManager({
 
   const handleCreateContract = (e?: React.FormEvent, exportReceiptAfterSave = false) => {
     if (e) e.preventDefault();
-    if (newContractForm.selectedCameraIds.length === 0) {
-      setCustomAlertMessage('Vui lòng chọn ít nhất một máy ảnh/ống kính!');
+    if (newContractForm.selectedCameraIds.length === 0 && (newContractForm.externalItems || []).length === 0) {
+      setCustomAlertMessage('Vui lòng chọn ít nhất một thiết bị hoặc thêm máy thuê ngoài!');
       return;
     }
 
@@ -1025,7 +1027,7 @@ export default function ContractManager({
       return;
     }
 
-    const items = newContractForm.selectedCameraIds.map(id => {
+    const storeItems = newContractForm.selectedCameraIds.map(id => {
       const cam = cameras.find(c => c.id === id);
       const isPrinter = cam?.category === 'Printer' || Boolean(cam?.isPrinter);
       const prints = isPrinter ? (newContractForm.printCounts?.[id] || 5) : undefined;
@@ -1048,6 +1050,20 @@ export default function ContractManager({
         ...(cam?.ownershipType === 'Consigned' && customOwner ? { ownerName: customOwner, ownerPhone: '' } : {})
       };
     });
+
+    const extItems = (newContractForm.externalItems || []).map(ext => ({
+      cameraId: ext.id,
+      cameraName: ext.cameraName.trim() || 'Máy thuê ngoài',
+      dailyRate: ext.customerPrice || 0,
+      quantity: 1,
+      ownershipType: 'Consigned' as const,
+      ownerName: ext.ownerName.trim() || 'Thuê ngoài',
+      ownerPhone: '',
+      ownerShareType: 'Fixed' as const,
+      ownerFixedAmount: ext.ownerPayout || 0
+    }));
+
+    const items = [...storeItems, ...extItems];
 
     const newCode = generateNextContractCode(contracts, newContractForm.startDate);
 
@@ -1089,6 +1105,7 @@ export default function ContractManager({
       customerDocType: 'CCCD',
       customerDocNote: '',
       selectedCameraIds: [],
+      externalItems: [],
       customOwnerPayouts: {},
       customItemNames: {},
       customOwnerNames: {},
@@ -3604,6 +3621,141 @@ export default function ContractManager({
                       );
                     });
                   })()}
+                </div>
+
+                {/* Thêm máy thuê ngoài (không cần thêm vào Kho thiết bị) */}
+                <div className="mt-2.5 pt-2.5 border-t border-gray-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-violet-900">
+                      Máy thuê ngoài (Không thuộc kho)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNewContractForm(prev => ({
+                          ...prev,
+                          externalItems: [
+                            ...(prev.externalItems || []),
+                            {
+                              id: `external-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                              cameraName: '',
+                              customerPrice: 0,
+                              ownerName: '',
+                              ownerPayout: 0
+                            }
+                          ]
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold shadow-3xs transition cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Thêm máy thuê ngoài</span>
+                    </button>
+                  </div>
+
+                  {(newContractForm.externalItems || []).length > 0 && (
+                    <div className="space-y-2">
+                      {(newContractForm.externalItems || []).map((ext, idx) => (
+                        <div key={ext.id} className="bg-violet-50/80 border border-violet-200 rounded-xl p-2.5 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-extrabold text-violet-900">
+                              Máy thuê ngoài #{idx + 1}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setNewContractForm(prev => ({
+                                  ...prev,
+                                  externalItems: (prev.externalItems || []).filter(item => item.id !== ext.id)
+                                }))
+                              }
+                              className="text-[11px] font-bold text-rose-600 hover:text-rose-800 px-1.5 py-0.5 rounded hover:bg-rose-50 cursor-pointer"
+                            >
+                              Xóa
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[10px] font-bold text-gray-600 mb-1 whitespace-nowrap">
+                                Tên máy thuê ngoài *
+                              </label>
+                              <input
+                                type="text"
+                                value={ext.cameraName}
+                                onChange={e =>
+                                  setNewContractForm(prev => ({
+                                    ...prev,
+                                    externalItems: (prev.externalItems || []).map(item =>
+                                      item.id === ext.id ? { ...item, cameraName: e.target.value } : item
+                                    )
+                                  }))
+                                }
+                                placeholder="VD: Canon R50 / Sony A7M4..."
+                                className="w-full border border-violet-200 rounded-lg px-2.5 py-1.5 text-xs bg-white focus:ring-1 focus:ring-violet-500 focus:outline-none text-gray-800"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold text-gray-600 mb-1 whitespace-nowrap">
+                                Giá thu khách (VNĐ)
+                              </label>
+                              <MoneyInput
+                                value={ext.customerPrice}
+                                onChange={val =>
+                                  setNewContractForm(prev => ({
+                                    ...prev,
+                                    externalItems: (prev.externalItems || []).map(item =>
+                                      item.id === ext.id ? { ...item, customerPrice: val ?? 0 } : item
+                                    )
+                                  }))
+                                }
+                                allowZero={true}
+                                placeholder="VD: 350.000"
+                                className="border border-violet-200 rounded-lg p-1.5 text-xs font-bold bg-white focus:ring-1 focus:ring-violet-500 focus:outline-none text-gray-800"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold text-gray-600 mb-1 whitespace-nowrap">
+                                Chủ máy / Nơi thuê
+                              </label>
+                              <input
+                                type="text"
+                                value={ext.ownerName}
+                                onChange={e =>
+                                  setNewContractForm(prev => ({
+                                    ...prev,
+                                    externalItems: (prev.externalItems || []).map(item =>
+                                      item.id === ext.id ? { ...item, ownerName: e.target.value } : item
+                                    )
+                                  }))
+                                }
+                                placeholder="VD: Thuê Mỹ Đình / Anh Minh"
+                                className="w-full border border-violet-200 rounded-lg px-2.5 py-1.5 text-xs bg-white focus:ring-1 focus:ring-violet-500 focus:outline-none text-gray-800"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold text-gray-600 mb-1 whitespace-nowrap">
+                                Tiền trả chủ máy (Không tính ngày)
+                              </label>
+                              <MoneyInput
+                                value={ext.ownerPayout}
+                                onChange={val =>
+                                  setNewContractForm(prev => ({
+                                    ...prev,
+                                    externalItems: (prev.externalItems || []).map(item =>
+                                      item.id === ext.id ? { ...item, ownerPayout: val ?? 0 } : item
+                                    )
+                                  }))
+                                }
+                                allowZero={true}
+                                placeholder="VD: 250.000"
+                                className="border border-violet-200 rounded-lg p-1.5 text-xs font-bold bg-white focus:ring-1 focus:ring-violet-500 focus:outline-none text-gray-800"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 

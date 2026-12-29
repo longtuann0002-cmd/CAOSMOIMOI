@@ -124,7 +124,7 @@ export function calculateContractOwnerSplit(
   });
 
   const items = contract.items || [];
-  if (items.length === 0 || grossTotal <= 0) {
+  if (items.length === 0) {
     return {
       grossTotal,
       ownerPayoutTotal: 0,

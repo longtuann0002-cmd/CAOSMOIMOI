@@ -117,6 +117,7 @@ export function checkBookingConflict(
   const candidateDates = is6Hours ? [startDate] : getDatesInRange(startDate, endDate);
 
   for (const cameraId of selectedCameraIds) {
+    if (!cameraId || cameraId.startsWith('external-')) continue;
     const camObj = camerasList?.find(c => c.id === cameraId);
     if (camObj?.allowOverlapBooking) continue;
 

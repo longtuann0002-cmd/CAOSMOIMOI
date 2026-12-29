@@ -21,6 +21,8 @@ interface RevenueDashboardProps {
   cameras: Camera[];
   onMarkOwnerSettled?: (contractIds: string[], settled: boolean) => void;
   onUpdateConsignmentItemPayout?: (contractId: string, cameraId: string, fixedAmount: number) => void;
+  onRenameConsignmentOwner?: (contractIds: string[], oldOwnerName: string, newOwnerName: string) => void;
+  onRenameConsignmentItem?: (contractId: string, cameraId: string, newCameraName: string) => void;
 }
 
 export default function RevenueDashboard({
@@ -28,7 +30,9 @@ export default function RevenueDashboard({
   expenses,
   cameras,
   onMarkOwnerSettled,
-  onUpdateConsignmentItemPayout
+  onUpdateConsignmentItemPayout,
+  onRenameConsignmentOwner,
+  onRenameConsignmentItem
 }: RevenueDashboardProps) {
   // Extract all available years from contracts & expenses + current real-time year
   const availableYears = useMemo(() => {
@@ -65,11 +69,11 @@ export default function RevenueDashboard({
 
   // Selected Year for the long-term monthly chart and breakdown
   const [selectedYear, setSelectedYear] = useState<number>(initialYear);
-  // selectedMonth: default to current month so monthly revenue is prioritized on open
-  const [selectedMonth, setSelectedMonth] = useState<number | null>(() => new Date().getMonth() + 1);
+  // selectedMonth: null means "All months in selectedYear"
+  const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
 
-  // Top timeframe filter state (default to current month)
-  const [timeframe, setTimeframe] = useState<string>('this-month');
+  // Top timeframe filter state (default to all)
+  const [timeframe, setTimeframe] = useState<string>('all');
   const [customStart, setCustomStart] = useState<string>(`${selectedYear}-01-01`);
   const [customEnd, setCustomEnd] = useState<string>(`${selectedYear}-12-31`);
 
@@ -515,6 +519,10 @@ export default function RevenueDashboard({
   const [copiedOwnerKey, setCopiedOwnerKey] = useState<string | null>(null);
   const [editingLineKey, setEditingLineKey] = useState<string | null>(null);
   const [editingLineAmount, setEditingLineAmount] = useState<string>('');
+  const [editingOwnerKey, setEditingOwnerKey] = useState<string | null>(null);
+  const [editingOwnerName, setEditingOwnerName] = useState<string>('');
+  const [editingItemNameKey, setEditingItemNameKey] = useState<string | null>(null);
+  const [editingItemNameValue, setEditingItemNameValue] = useState<string>('');
 
   const handleCopyOwnerStatement = (group: ReturnType<typeof buildConsignmentOwnerGroups>[number]) => {
     const linesText = group.lines
@@ -1656,7 +1664,61 @@ export default function RevenueDashboard({
                   <div className="p-3 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-black text-sm sm:text-base text-gray-900">{group.ownerName}</span>
+                        {editingOwnerKey === group.ownerKey && onRenameConsignmentOwner ? (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (editingOwnerName.trim()) {
+                                onRenameConsignmentOwner(allIds, group.ownerName, editingOwnerName.trim());
+                              }
+                              setEditingOwnerKey(null);
+                            }}
+                            className="inline-flex items-center gap-1.5"
+                          >
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editingOwnerName}
+                              onChange={(e) => setEditingOwnerName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') setEditingOwnerKey(null);
+                              }}
+                              onFocus={(e) => e.target.select()}
+                              className="px-2 py-1 text-sm font-bold border border-violet-400 rounded-lg bg-violet-50 text-gray-900 focus:outline-none focus:ring-1 focus:ring-violet-500"
+                              placeholder="Nhập tên mới"
+                            />
+                            <button
+                              type="submit"
+                              className="px-2 py-1 rounded-lg bg-violet-600 text-white text-xs font-bold hover:bg-violet-700 cursor-pointer"
+                            >
+                              Lưu
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingOwnerKey(null)}
+                              className="px-2 py-1 rounded-lg bg-gray-100 text-gray-600 text-xs font-bold hover:bg-gray-200 cursor-pointer"
+                            >
+                              Hủy
+                            </button>
+                          </form>
+                        ) : (
+                          <div className="inline-flex items-center gap-1.5">
+                            <span className="font-black text-sm sm:text-base text-gray-900">{group.ownerName}</span>
+                            {onRenameConsignmentOwner && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingOwnerKey(group.ownerKey);
+                                  setEditingOwnerName(group.ownerName);
+                                }}
+                                className="text-[11px] text-violet-600 hover:text-violet-800 hover:bg-violet-50 px-1.5 py-0.5 rounded cursor-pointer transition"
+                                title="Đổi tên chủ máy / nhóm đơn"
+                              >
+                                ✎
+                              </button>
+                            )}
+                          </div>
+                        )}
                         {group.ownerPhone && (
                           <span className="text-xs font-mono text-gray-500 bg-gray-100 px-2 py-0.5 rounded-md">
                             {group.ownerPhone}
@@ -1744,7 +1806,59 @@ export default function RevenueDashboard({
                           {group.lines.map((line, i) => (
                             <tr key={`${line.contractId}-${i}`} className="hover:bg-gray-50/70">
                               <td className="py-2 px-3 font-mono font-bold text-gray-800">{line.contractCode}</td>
-                              <td className="py-2 px-3 font-semibold text-gray-700">{line.cameraName}</td>
+                              <td className="py-2 px-3 font-semibold text-gray-700">
+                                {(() => {
+                                  const nameKey = `name::${line.contractId}::${line.cameraId}::${i}`;
+                                  if (editingItemNameKey === nameKey && onRenameConsignmentItem) {
+                                    return (
+                                      <form
+                                        onSubmit={(e) => {
+                                          e.preventDefault();
+                                          if (editingItemNameValue.trim()) {
+                                            onRenameConsignmentItem(line.contractId, line.cameraId, editingItemNameValue.trim());
+                                          }
+                                          setEditingItemNameKey(null);
+                                        }}
+                                        className="inline-flex items-center gap-1"
+                                      >
+                                        <input
+                                          type="text"
+                                          autoFocus
+                                          value={editingItemNameValue}
+                                          onChange={(e) => setEditingItemNameValue(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Escape') setEditingItemNameKey(null);
+                                          }}
+                                          onFocus={(e) => e.target.select()}
+                                          className="w-36 px-1.5 py-0.5 text-xs font-semibold border border-violet-400 rounded bg-violet-50 text-gray-900 focus:outline-none focus:ring-1 focus:ring-violet-500"
+                                        />
+                                        <button
+                                          type="submit"
+                                          className="px-1.5 py-0.5 rounded bg-violet-600 text-white text-[10px] font-bold hover:bg-violet-700 cursor-pointer"
+                                        >
+                                          Lưu
+                                        </button>
+                                      </form>
+                                    );
+                                  }
+                                  return onRenameConsignmentItem ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingItemNameKey(nameKey);
+                                        setEditingItemNameValue(line.cameraName);
+                                      }}
+                                      className="inline-flex items-center gap-1 hover:text-violet-700 cursor-pointer text-left"
+                                      title="Bấm để đổi tên máy trên đơn này"
+                                    >
+                                      <span>{line.cameraName}</span>
+                                      <span className="text-[10px] text-violet-400">✎</span>
+                                    </button>
+                                  ) : (
+                                    <span>{line.cameraName}</span>
+                                  );
+                                })()}
+                              </td>
                               <td className="py-2 px-3 text-gray-600">{line.customerName}</td>
                               <td className="py-2 px-3 font-mono text-gray-500">{formatDMY(line.startDate)}</td>
                               <td className="py-2 px-3 text-right font-mono text-gray-700">{line.allocatedRevenue.toLocaleString('vi-VN')}đ</td>

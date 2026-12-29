@@ -2022,6 +2022,71 @@ export default function App() {
     );
   };
 
+  // Đổi tên chủ máy / nhóm đối soát trên các đơn hàng thuộc nhóm
+  const handleRenameConsignmentOwner = (contractIds: string[], oldOwnerName: string, newOwnerName: string) => {
+    const cleanNew = newOwnerName.trim();
+    if (!cleanNew || contractIds.length === 0) return;
+    const idSet = new Set(contractIds);
+    const oldLower = oldOwnerName.trim().toLowerCase();
+    const nowIso = new Date().toISOString();
+    const camMap = new Map<string, Camera>();
+    camerasRef.current.forEach(c => { if (c && c.id) camMap.set(c.id, c); });
+
+    const nextContracts = contractsRef.current.map(c => {
+      if (!idSet.has(c.id)) return c;
+      let changed = false;
+      const updatedItems = (c.items || []).map(item => {
+        const cam = camMap.get(item.cameraId);
+        const ownershipType = item.ownershipType ?? cam?.ownershipType ?? 'Owned';
+        if (ownershipType !== 'Consigned') return item;
+        const currentOwner = (item.ownerName ?? cam?.ownerName ?? 'Chủ máy ký gửi').trim().toLowerCase();
+        if (currentOwner !== oldLower) return item;
+        changed = true;
+        return {
+          ...item,
+          ownershipType: 'Consigned' as const,
+          ownerName: cleanNew
+        };
+      });
+      return changed ? { ...c, items: updatedItems, updatedAt: nowIso } : c;
+    });
+
+    contractsRef.current = nextContracts;
+    skipNextContractEffectSyncRef.current = true;
+    saveStoredData('contracts', nextContracts);
+    setContracts(nextContracts);
+
+    if (isSupabaseConfigured) safeSyncContractsToSupabase(nextContracts).catch(() => {});
+    safeSyncContractsToFirestore(nextContracts).catch(() => {});
+
+    addToast('Đã đổi tên nhóm đối soát', 'success', `"${oldOwnerName}" → "${cleanNew}".`);
+  };
+
+  // Đổi tên thiết bị / tên đơn trên 1 dòng trong bảng đối soát
+  const handleRenameConsignmentItem = (contractId: string, cameraId: string, newCameraName: string) => {
+    const cleanName = newCameraName.trim();
+    if (!cleanName) return;
+    const nowIso = new Date().toISOString();
+
+    const nextContracts = contractsRef.current.map(c => {
+      if (c.id !== contractId) return c;
+      const updatedItems = (c.items || []).map(item =>
+        item.cameraId === cameraId ? { ...item, cameraName: cleanName } : item
+      );
+      return { ...c, items: updatedItems, updatedAt: nowIso };
+    });
+
+    contractsRef.current = nextContracts;
+    skipNextContractEffectSyncRef.current = true;
+    saveStoredData('contracts', nextContracts);
+    setContracts(nextContracts);
+
+    if (isSupabaseConfigured) safeSyncContractsToSupabase(nextContracts).catch(() => {});
+    safeSyncContractsToFirestore(nextContracts).catch(() => {});
+
+    addToast('Đã đổi tên thiết bị trên đơn', 'success', `Đã cập nhật thành "${cleanName}".`);
+  };
+
   const handleUpdateContractStatus = (id: string, status: ContractStatus, note?: string, paidAmount?: number) => {
     const targetContract = contracts.find(c => c.id === id);
     let label: string = status;
@@ -3828,6 +3893,8 @@ export default function App() {
                     cameras={cameras}
                     onMarkOwnerSettled={handleMarkOwnerSettled}
                     onUpdateConsignmentItemPayout={handleUpdateConsignmentItemPayout}
+                    onRenameConsignmentOwner={handleRenameConsignmentOwner}
+                    onRenameConsignmentItem={handleRenameConsignmentItem}
                   />
                 ) : (
                   <div className="bg-white rounded-2xl p-8 text-center border border-gray-150 shadow-xs">
