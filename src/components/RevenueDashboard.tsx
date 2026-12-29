@@ -94,8 +94,8 @@ export default function RevenueDashboard({
   const [showReceivablesModal, setShowReceivablesModal] = useState<boolean>(false);
   const [receivablesModalTab, setReceivablesModalTab] = useState<'debt' | 'deposit'>('debt');
 
-  // View mode switcher: 'overview' | 'daily_closing'
-  const [dashboardViewMode, setDashboardViewMode] = useState<'overview' | 'daily_closing'>('overview');
+  // View mode switcher: 'overview' | 'daily_closing' | 'consignment'
+  const [dashboardViewMode, setDashboardViewMode] = useState<'overview' | 'daily_closing' | 'consignment'>('overview');
 
   // Helper to extract local YYYY-MM-DD from contract createdAt (or fallback to startDate)
   const getContractCreatedDate = (c: RentalContract): string => {
@@ -981,34 +981,34 @@ export default function RevenueDashboard({
   return (
     <div className="space-y-4 sm:space-y-6 w-full max-w-full overflow-hidden">
       {/* Top View Mode Switcher: Pill Slider gọn gàng, tinh tế chuẩn SaaS */}
-      <div className="flex items-center justify-start select-none">
-        <div className="inline-flex items-center p-1 bg-gray-200/75 rounded-xl sm:rounded-2xl border border-gray-300/60 shadow-inner gap-1">
+      <div className="flex items-center justify-start select-none overflow-x-auto pb-1 sm:pb-0">
+        <div className="inline-flex items-center p-1 bg-gray-200/75 rounded-xl sm:rounded-2xl border border-gray-300/60 shadow-inner gap-1 shrink-0">
           <button
             type="button"
             onClick={() => setDashboardViewMode('overview')}
-            className={`inline-flex items-center gap-2 py-1.5 sm:py-2 px-3 sm:px-4 rounded-lg sm:rounded-xl text-xs sm:text-sm font-bold transition-all duration-200 cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 sm:gap-2 py-1.5 sm:py-2 px-2.5 sm:px-4 rounded-lg sm:rounded-xl text-xs sm:text-sm font-bold transition-all duration-200 cursor-pointer whitespace-nowrap ${
               dashboardViewMode === 'overview'
                 ? 'bg-white text-gray-950 font-black shadow-xs ring-1 ring-black/5'
                 : 'text-gray-600 hover:text-gray-950 hover:bg-white/50'
             }`}
           >
-            <BarChart3 className={`w-4 h-4 ${dashboardViewMode === 'overview' ? 'text-orange-600' : 'text-gray-500'}`} />
+            <BarChart3 className={`w-4 h-4 shrink-0 ${dashboardViewMode === 'overview' ? 'text-orange-600' : 'text-gray-500'}`} />
             <span>Báo Cáo Tổng Hợp</span>
           </button>
 
           <button
             type="button"
             onClick={() => setDashboardViewMode('daily_closing')}
-            className={`inline-flex items-center gap-1.5 sm:gap-2 py-1.5 sm:py-2 px-3 sm:px-4 rounded-lg sm:rounded-xl text-xs sm:text-sm font-bold transition-all duration-200 cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 sm:gap-2 py-1.5 sm:py-2 px-2.5 sm:px-4 rounded-lg sm:rounded-xl text-xs sm:text-sm font-bold transition-all duration-200 cursor-pointer whitespace-nowrap ${
               dashboardViewMode === 'daily_closing'
                 ? 'bg-gradient-to-r from-orange-600 to-amber-600 text-white font-black shadow-xs shadow-orange-500/20'
                 : 'text-gray-600 hover:text-gray-950 hover:bg-white/50'
             }`}
           >
-            <Zap className={`w-4 h-4 ${dashboardViewMode === 'daily_closing' ? 'text-amber-200' : 'text-orange-500'}`} />
+            <Zap className={`w-4 h-4 shrink-0 ${dashboardViewMode === 'daily_closing' ? 'text-amber-200' : 'text-orange-500'}`} />
             <span>Chốt Đơn Ngày</span>
             {todayClosingSummary.count > 0 && (
-              <span className={`px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-black ${
+              <span className={`px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-black whitespace-nowrap ${
                 dashboardViewMode === 'daily_closing' 
                   ? 'bg-white/20 text-white' 
                   : 'bg-orange-100 text-orange-700 border border-orange-200'
@@ -1016,6 +1016,35 @@ export default function RevenueDashboard({
                 {todayClosingSummary.count} đơn ({todayClosingSummary.totalFormatted})
               </span>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDashboardViewMode('consignment')}
+            className={`inline-flex items-center gap-1.5 sm:gap-2 py-1.5 sm:py-2 px-2.5 sm:px-4 rounded-lg sm:rounded-xl text-xs sm:text-sm font-bold transition-all duration-200 cursor-pointer whitespace-nowrap ${
+              dashboardViewMode === 'consignment'
+                ? 'bg-violet-600 text-white font-black shadow-xs shadow-violet-500/20'
+                : 'text-gray-600 hover:text-gray-950 hover:bg-white/50'
+            }`}
+          >
+            <Users className={`w-4 h-4 shrink-0 ${dashboardViewMode === 'consignment' ? 'text-violet-100' : 'text-violet-600'}`} />
+            <span>Đối Soát Ký Gửi</span>
+            {consignmentGroups.length > 0 && (() => {
+              const totalUnsettled = consignmentGroups.reduce((s, g) => s + g.unsettledPayout, 0);
+              return (
+                <span className={`px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-black whitespace-nowrap ${
+                  dashboardViewMode === 'consignment'
+                    ? 'bg-white/20 text-white'
+                    : totalUnsettled > 0
+                      ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                      : 'bg-violet-100 text-violet-700 border border-violet-200'
+                }`}>
+                  {totalUnsettled > 0
+                    ? `Nợ ${totalUnsettled.toLocaleString('vi-VN')}đ`
+                    : `${consignmentGroups.length} chủ`}
+                </span>
+              );
+            })()}
           </button>
         </div>
       </div>
@@ -1445,6 +1474,570 @@ export default function RevenueDashboard({
             )}
           </div>
         </div>
+      ) : dashboardViewMode === 'consignment' ? (
+        <div className="space-y-4 sm:space-y-6 animate-fade-in">
+          {consignmentGroups.length === 0 ? (
+            <div className="bg-white border border-violet-200/80 p-8 rounded-2xl text-center space-y-2 shadow-xs">
+              <Users className="w-10 h-10 text-violet-300 mx-auto" />
+              <h3 className="text-sm sm:text-base font-bold text-gray-800">
+                Chưa có đơn ký gửi / thuê ngoài nào ({dateRange.label})
+              </h3>
+              <p className="text-xs text-gray-500">
+                Khi lên đơn có chọn máy ký gửi hoặc bấm &quot;+ Thêm máy thuê ngoài&quot;, số liệu đối soát sẽ tự động hiện tại đây.
+              </p>
+            </div>
+          ) : (
+            <div className="bg-white border border-violet-200/80 p-3 sm:p-6 rounded-xl sm:rounded-2xl shadow-xs space-y-3.5 sm:space-y-4">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 pb-3 border-b border-violet-100">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <Users className="w-4.5 h-4.5 sm:w-5 sm:h-5 text-violet-600 shrink-0" />
+                    <h3 className="text-sm sm:text-lg font-black text-gray-900 tracking-tight truncate">
+                      Đối Soát Ký Gửi / Thuê Ngoài ({dateRange.label})
+                    </h3>
+                  </div>
+                  <p className="text-[11px] sm:text-xs text-gray-500 mt-0.5 leading-snug">
+                    Tự động tách doanh thu từng món theo tỷ lệ hoặc số tiền cố định của từng chủ máy.
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
+                  <div className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-violet-50 border border-violet-200 text-[11px] sm:text-xs font-bold text-violet-800 whitespace-nowrap flex items-center justify-between sm:justify-start gap-1">
+                    <span>Tổng chia chủ:</span>
+                    <span className="font-mono font-black">{financials.totalOwnerPayout.toLocaleString('vi-VN')}đ</span>
+                  </div>
+                  <div className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] sm:text-xs font-bold text-emerald-800 whitespace-nowrap flex items-center justify-between sm:justify-start gap-1">
+                    <span>Tiệm giữ:</span>
+                    <span className="font-mono font-black">{financials.shopNetRevenue.toLocaleString('vi-VN')}đ</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                {consignmentGroups.map(group => {
+                  const isExpanded = expandedOwnerKey === group.ownerKey;
+                  const unsettledIds = Array.from(
+                    new Set<string>(group.lines.filter(l => !l.ownerSettled).map(l => l.contractId))
+                  );
+                  const allIds = Array.from(new Set<string>(group.lines.map(l => l.contractId)));
+
+                  return (
+                    <div key={group.ownerKey} className="border border-gray-200 rounded-xl overflow-hidden bg-gray-50/40">
+                      <div className="p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white">
+                        <div className="min-w-0 space-y-2 lg:space-y-1">
+                          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                            {editingOwnerKey === group.ownerKey && onRenameConsignmentOwner ? (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  if (editingOwnerName.trim()) {
+                                    onRenameConsignmentOwner(allIds, group.ownerName, editingOwnerName.trim());
+                                  }
+                                  setEditingOwnerKey(null);
+                                }}
+                                className="inline-flex items-center gap-1.5"
+                              >
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={editingOwnerName}
+                                  onChange={(e) => setEditingOwnerName(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') setEditingOwnerKey(null);
+                                  }}
+                                  onFocus={(e) => e.target.select()}
+                                  className="w-36 sm:w-44 px-2 py-1 text-xs sm:text-sm font-bold border border-violet-400 rounded-lg bg-violet-50 text-gray-900 focus:outline-none focus:ring-1 focus:ring-violet-500"
+                                  placeholder="Nhập tên mới"
+                                />
+                                <button
+                                  type="submit"
+                                  className="px-2 py-1 rounded-lg bg-violet-600 text-white text-xs font-bold hover:bg-violet-700 cursor-pointer whitespace-nowrap"
+                                >
+                                  Lưu
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingOwnerKey(null)}
+                                  className="px-2 py-1 rounded-lg bg-gray-100 text-gray-600 text-xs font-bold hover:bg-gray-200 cursor-pointer whitespace-nowrap"
+                                >
+                                  Hủy
+                                </button>
+                              </form>
+                            ) : (
+                              <div className="inline-flex items-center gap-1 min-w-0 max-w-full">
+                                <span className="font-black text-sm sm:text-base text-gray-900 truncate">{group.ownerName}</span>
+                                {onRenameConsignmentOwner && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingOwnerKey(group.ownerKey);
+                                      setEditingOwnerName(group.ownerName);
+                                    }}
+                                    className="text-[11px] text-violet-600 hover:text-violet-800 hover:bg-violet-50 px-1 py-0.5 rounded cursor-pointer transition shrink-0"
+                                    title="Đổi tên chủ máy / nhóm đơn"
+                                  >
+                                    ✎
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                            {editingPhoneKey === group.ownerKey && onUpdateConsignmentOwnerPhone ? (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  onUpdateConsignmentOwnerPhone(allIds, group.ownerKey, editingPhoneValue);
+                                  setEditingPhoneKey(null);
+                                }}
+                                className="inline-flex items-center gap-1"
+                              >
+                                <input
+                                  type="tel"
+                                  autoFocus
+                                  value={editingPhoneValue}
+                                  onChange={(e) => setEditingPhoneValue(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') setEditingPhoneKey(null);
+                                  }}
+                                  onFocus={(e) => e.target.select()}
+                                  className="w-28 sm:w-32 px-2 py-0.5 text-xs font-mono border border-violet-400 rounded-md bg-violet-50 text-gray-900 focus:outline-none focus:ring-1 focus:ring-violet-500"
+                                  placeholder="Nhập SĐT..."
+                                />
+                                <button
+                                  type="submit"
+                                  className="px-2 py-0.5 rounded-md bg-violet-600 text-white text-[11px] font-bold hover:bg-violet-700 cursor-pointer whitespace-nowrap"
+                                >
+                                  Lưu
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingPhoneKey(null)}
+                                  className="px-1.5 py-0.5 rounded-md bg-gray-100 text-gray-600 text-[11px] font-bold hover:bg-gray-200 cursor-pointer whitespace-nowrap"
+                                >
+                                  Hủy
+                                </button>
+                              </form>
+                            ) : onUpdateConsignmentOwnerPhone ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingPhoneKey(group.ownerKey);
+                                  setEditingPhoneValue(group.ownerPhone || '');
+                                }}
+                                className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-mono text-gray-600 hover:text-violet-700 bg-gray-100 hover:bg-violet-50 px-2 py-0.5 rounded-md border border-transparent hover:border-violet-200 cursor-pointer transition whitespace-nowrap shrink-0"
+                                title="Bấm để sửa / thêm SĐT chủ máy"
+                              >
+                                <span>{group.ownerPhone || '+ Thêm SĐT'}</span>
+                                <span className="text-[10px] text-violet-500 font-sans">✎</span>
+                              </button>
+                            ) : (
+                              group.ownerPhone && (
+                                <span className="text-[11px] sm:text-xs font-mono text-gray-500 bg-gray-100 px-2 py-0.5 rounded-md whitespace-nowrap shrink-0">
+                                  {group.ownerPhone}
+                                </span>
+                              )
+                            )}
+                            <span className="text-[11px] font-bold text-violet-700 bg-violet-50 px-2 py-0.5 rounded-full border border-violet-200 whitespace-nowrap shrink-0">
+                              {group.contractCount} đơn
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-1.5 sm:flex sm:items-center sm:gap-4 text-[11px] sm:text-xs text-gray-500 bg-gray-50/80 sm:bg-transparent p-2 sm:p-0 rounded-lg border border-gray-100 sm:border-0">
+                            <div className="flex flex-col sm:flex-row sm:items-center sm:gap-1 min-w-0">
+                              <span className="text-[10px] sm:text-xs text-gray-400 sm:text-gray-500 whitespace-nowrap">Tổng thu:</span>
+                              <strong className="font-mono text-gray-800 whitespace-nowrap truncate">{group.totalGrossRevenue.toLocaleString('vi-VN')}đ</strong>
+                            </div>
+                            <div className="flex flex-col sm:flex-row sm:items-center sm:gap-1 min-w-0">
+                              <span className="text-[10px] sm:text-xs text-gray-400 sm:text-gray-500 whitespace-nowrap">Chủ nhận:</span>
+                              <strong className="font-mono text-violet-700 whitespace-nowrap truncate">{group.totalOwnerPayout.toLocaleString('vi-VN')}đ</strong>
+                            </div>
+                            <div className="flex flex-col sm:flex-row sm:items-center sm:gap-1 min-w-0">
+                              <span className="text-[10px] sm:text-xs text-gray-400 sm:text-gray-500 whitespace-nowrap">Tiệm giữ:</span>
+                              <strong className={`font-mono whitespace-nowrap truncate ${group.totalShopNet < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                                {group.totalShopNet.toLocaleString('vi-VN')}đ
+                              </strong>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:flex sm:items-center gap-1.5 sm:gap-2 shrink-0">
+                          {group.unsettledPayout > 0 ? (
+                            <span className="px-2.5 py-1.5 sm:py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] sm:text-xs font-black text-amber-800 font-mono whitespace-nowrap text-center">
+                              Nợ: {group.unsettledPayout.toLocaleString('vi-VN')}đ
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-1.5 sm:py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] sm:text-xs font-bold text-emerald-700 flex items-center justify-center gap-1 whitespace-nowrap">
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Đã trả đủ
+                            </span>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleCopyOwnerStatement(group)}
+                            className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-[11px] sm:text-xs font-bold text-gray-700 flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                            title="Copy bảng kê để gửi Zalo cho chủ máy"
+                          >
+                            <Copy className="w-3.5 h-3.5 shrink-0" />
+                            <span>{copiedOwnerKey === group.ownerKey ? 'Đã copy!' : 'Copy Zalo'}</span>
+                          </button>
+
+                          {onMarkOwnerSettled && unsettledIds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => onMarkOwnerSettled(unsettledIds, true)}
+                              className="px-2.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                            >
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                              <span>Chốt đã trả</span>
+                            </button>
+                          )}
+
+                          {onMarkOwnerSettled && unsettledIds.length === 0 && allIds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => onMarkOwnerSettled(allIds, false)}
+                              className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-600 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap text-center"
+                            >
+                              Hoàn tác
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setExpandedOwnerKey(isExpanded ? null : group.ownerKey)}
+                            className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-[11px] sm:text-xs font-bold text-gray-700 cursor-pointer whitespace-nowrap text-center"
+                          >
+                            {isExpanded ? 'Thu gọn' : `Chi tiết (${group.lines.length})`}
+                          </button>
+                        </div>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="border-t border-gray-200">
+                          {/* Mobile Card Layout */}
+                          <div className="md:hidden divide-y divide-gray-200 bg-white">
+                            {group.lines.map((line, i) => {
+                              const nameKey = `name::${line.contractId}::${line.cameraId}::${i}`;
+                              const rowKey = `${line.contractId}::${line.cameraId}::${i}`;
+                              const dateText =
+                                line.endDate && line.endDate !== line.startDate
+                                  ? `${formatDMY(line.startDate)} → ${formatDMY(line.endDate)}`
+                                  : formatDMY(line.startDate);
+                              return (
+                                <div key={`${line.contractId}-mob-${i}`} className="p-3 space-y-2">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className="font-mono text-xs font-black text-gray-900 whitespace-nowrap">{line.contractCode}</span>
+                                      <span className="font-mono text-[11px] text-gray-500 whitespace-nowrap truncate">{dateText}</span>
+                                    </div>
+                                    {onMarkOwnerSettled ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => onMarkOwnerSettled([line.contractId], !line.ownerSettled)}
+                                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer border whitespace-nowrap shrink-0 ${
+                                          line.ownerSettled
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                                        }`}
+                                      >
+                                        {line.ownerSettled ? 'Đã trả' : 'Chưa trả'}
+                                      </button>
+                                    ) : (
+                                      <span className="text-[10px] font-bold text-gray-500 whitespace-nowrap shrink-0">
+                                        {line.ownerSettled ? 'Đã trả' : 'Chưa trả'}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="flex items-center justify-between gap-2 text-xs">
+                                    <div className="min-w-0 flex-1 font-semibold text-gray-800">
+                                      {editingItemNameKey === nameKey && onRenameConsignmentItem ? (
+                                        <form
+                                          onSubmit={(e) => {
+                                            e.preventDefault();
+                                            if (editingItemNameValue.trim()) {
+                                              onRenameConsignmentItem(line.contractId, line.cameraId, editingItemNameValue.trim());
+                                            }
+                                            setEditingItemNameKey(null);
+                                          }}
+                                          className="inline-flex items-center gap-1 w-full"
+                                        >
+                                          <input
+                                            type="text"
+                                            autoFocus
+                                            value={editingItemNameValue}
+                                            onChange={(e) => setEditingItemNameValue(e.target.value)}
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Escape') setEditingItemNameKey(null);
+                                            }}
+                                            onFocus={(e) => e.target.select()}
+                                            className="flex-1 min-w-0 px-1.5 py-0.5 text-xs font-semibold border border-violet-400 rounded bg-violet-50 text-gray-900 focus:outline-none"
+                                          />
+                                          <button type="submit" className="px-2 py-0.5 rounded bg-violet-600 text-white text-[10px] font-bold whitespace-nowrap">
+                                            Lưu
+                                          </button>
+                                        </form>
+                                      ) : onRenameConsignmentItem ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setEditingItemNameKey(nameKey);
+                                            setEditingItemNameValue(line.cameraName);
+                                          }}
+                                          className="inline-flex items-center gap-1 max-w-full text-left cursor-pointer"
+                                        >
+                                          <span className="truncate">{line.cameraName}</span>
+                                          <span className="text-[10px] text-violet-400 shrink-0">✎</span>
+                                        </button>
+                                      ) : (
+                                        <span className="truncate block">{line.cameraName}</span>
+                                      )}
+                                    </div>
+                                    <span className="text-[11px] text-gray-500 truncate max-w-[40%] shrink-0">
+                                      {line.customerName}
+                                    </span>
+                                  </div>
+
+                                  <div className="grid grid-cols-3 gap-1.5 bg-gray-50 rounded-lg p-2 border border-gray-100 text-[11px]">
+                                    <div className="min-w-0">
+                                      <span className="text-[9.5px] text-gray-400 block whitespace-nowrap">Thu món</span>
+                                      <span className="font-mono font-bold text-gray-800 whitespace-nowrap block truncate">
+                                        {line.allocatedRevenue.toLocaleString('vi-VN')}đ
+                                      </span>
+                                    </div>
+                                    <div className="min-w-0 text-center">
+                                      <span className="text-[9.5px] text-gray-400 block whitespace-nowrap">Tỷ lệ</span>
+                                      <span className="font-mono font-bold text-violet-700 whitespace-nowrap block truncate">
+                                        {line.ownerShareType === 'Fixed'
+                                          ? `${line.ownerFixedAmount.toLocaleString('vi-VN')}đ`
+                                          : `${line.ownerSharePercent}%`}
+                                      </span>
+                                    </div>
+                                    <div className="min-w-0 text-right">
+                                      <span className="text-[9.5px] text-gray-400 block whitespace-nowrap">Trả chủ</span>
+                                      {editingLineKey === rowKey && onUpdateConsignmentItemPayout ? (
+                                        <form
+                                          onSubmit={(e) => {
+                                            e.preventDefault();
+                                            const rawNum = parseInt(editingLineAmount.replace(/\D/g, ''), 10);
+                                            onUpdateConsignmentItemPayout(line.contractId, line.cameraId, isNaN(rawNum) ? 0 : rawNum);
+                                            setEditingLineKey(null);
+                                          }}
+                                          className="inline-flex items-center justify-end gap-1"
+                                        >
+                                          <input
+                                            type="text"
+                                            inputMode="numeric"
+                                            autoFocus
+                                            value={editingLineAmount}
+                                            onChange={(e) => setEditingLineAmount(e.target.value.replace(/\D/g, ''))}
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Escape') setEditingLineKey(null);
+                                            }}
+                                            onFocus={(e) => e.target.select()}
+                                            className="w-16 text-right px-1 py-0.5 text-[11px] font-mono font-bold border border-violet-400 rounded bg-violet-50 text-violet-900 focus:outline-none"
+                                          />
+                                          <button type="submit" className="px-1.5 py-0.5 rounded bg-violet-600 text-white text-[9.5px] font-bold whitespace-nowrap">
+                                            Lưu
+                                          </button>
+                                        </form>
+                                      ) : onUpdateConsignmentItemPayout ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setEditingLineKey(rowKey);
+                                            setEditingLineAmount(String(line.ownerShareType === 'Fixed' ? line.ownerFixedAmount : line.ownerPayout));
+                                          }}
+                                          className="inline-flex items-center justify-end gap-0.5 font-mono font-black text-violet-700 whitespace-nowrap cursor-pointer"
+                                        >
+                                          <span>{line.ownerPayout.toLocaleString('vi-VN')}đ</span>
+                                          <span className="text-[10px] text-violet-500 font-sans">✎</span>
+                                        </button>
+                                      ) : (
+                                        <span className="font-mono font-black text-violet-700 whitespace-nowrap">
+                                          {line.ownerPayout.toLocaleString('vi-VN')}đ
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Desktop Table Layout */}
+                          <div className="hidden md:block overflow-x-auto">
+                            <table className="w-full text-xs text-left">
+                              <thead className="bg-gray-100/80 text-gray-600 uppercase text-[10px] font-bold">
+                                <tr>
+                                  <th className="py-2 px-3 whitespace-nowrap">Mã đơn</th>
+                                  <th className="py-2 px-3 whitespace-nowrap">Thiết bị</th>
+                                  <th className="py-2 px-3 whitespace-nowrap">Khách thuê</th>
+                                  <th className="py-2 px-3 whitespace-nowrap">Ngày thuê</th>
+                                  <th className="py-2 px-3 text-right whitespace-nowrap">Doanh thu món</th>
+                                  <th className="py-2 px-3 text-center whitespace-nowrap">Tỷ lệ</th>
+                                  <th className="py-2 px-3 text-right whitespace-nowrap">Trả chủ máy</th>
+                                  <th className="py-2 px-3 text-center whitespace-nowrap">Trạng thái</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-gray-100 bg-white">
+                                {group.lines.map((line, i) => (
+                                  <tr key={`${line.contractId}-${i}`} className="hover:bg-gray-50/70">
+                                    <td className="py-2 px-3 font-mono font-bold text-gray-800 whitespace-nowrap">{line.contractCode}</td>
+                                    <td className="py-2 px-3 font-semibold text-gray-700 whitespace-nowrap">
+                                      {(() => {
+                                        const nameKey = `name::${line.contractId}::${line.cameraId}::${i}`;
+                                        if (editingItemNameKey === nameKey && onRenameConsignmentItem) {
+                                          return (
+                                            <form
+                                              onSubmit={(e) => {
+                                                e.preventDefault();
+                                                if (editingItemNameValue.trim()) {
+                                                  onRenameConsignmentItem(line.contractId, line.cameraId, editingItemNameValue.trim());
+                                                }
+                                                setEditingItemNameKey(null);
+                                              }}
+                                              className="inline-flex items-center gap-1"
+                                            >
+                                              <input
+                                                type="text"
+                                                autoFocus
+                                                value={editingItemNameValue}
+                                                onChange={(e) => setEditingItemNameValue(e.target.value)}
+                                                onKeyDown={(e) => {
+                                                  if (e.key === 'Escape') setEditingItemNameKey(null);
+                                                }}
+                                                onFocus={(e) => e.target.select()}
+                                                className="w-36 px-1.5 py-0.5 text-xs font-semibold border border-violet-400 rounded bg-violet-50 text-gray-900 focus:outline-none focus:ring-1 focus:ring-violet-500"
+                                              />
+                                              <button
+                                                type="submit"
+                                                className="px-1.5 py-0.5 rounded bg-violet-600 text-white text-[10px] font-bold hover:bg-violet-700 cursor-pointer whitespace-nowrap"
+                                              >
+                                                Lưu
+                                              </button>
+                                            </form>
+                                          );
+                                        }
+                                        return onRenameConsignmentItem ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setEditingItemNameKey(nameKey);
+                                              setEditingItemNameValue(line.cameraName);
+                                            }}
+                                            className="inline-flex items-center gap-1 hover:text-violet-700 cursor-pointer text-left"
+                                            title="Bấm để đổi tên máy trên đơn này"
+                                          >
+                                            <span>{line.cameraName}</span>
+                                            <span className="text-[10px] text-violet-400">✎</span>
+                                          </button>
+                                        ) : (
+                                          <span>{line.cameraName}</span>
+                                        );
+                                      })()}
+                                    </td>
+                                    <td className="py-2 px-3 text-gray-600 whitespace-nowrap">{line.customerName}</td>
+                                    <td className="py-2 px-3 font-mono text-gray-500 whitespace-nowrap">
+                                      {line.endDate && line.endDate !== line.startDate
+                                        ? `${formatDMY(line.startDate)} → ${formatDMY(line.endDate)}`
+                                        : formatDMY(line.startDate)}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono text-gray-700 whitespace-nowrap">{line.allocatedRevenue.toLocaleString('vi-VN')}đ</td>
+                                    <td className="py-2 px-3 text-center font-mono font-bold text-violet-700 whitespace-nowrap">
+                                      {line.ownerShareType === 'Fixed'
+                                        ? `${line.ownerFixedAmount.toLocaleString('vi-VN')}đ/đơn`
+                                        : `${line.ownerSharePercent}%`}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono font-black text-violet-700 whitespace-nowrap">
+                                      {(() => {
+                                        const rowKey = `${line.contractId}::${line.cameraId}::${i}`;
+                                        if (editingLineKey === rowKey && onUpdateConsignmentItemPayout) {
+                                          return (
+                                            <form
+                                              onSubmit={(e) => {
+                                                e.preventDefault();
+                                                const rawNum = parseInt(editingLineAmount.replace(/\D/g, ''), 10);
+                                                onUpdateConsignmentItemPayout(
+                                                  line.contractId,
+                                                  line.cameraId,
+                                                  isNaN(rawNum) ? 0 : rawNum
+                                                );
+                                                setEditingLineKey(null);
+                                              }}
+                                              className="inline-flex items-center justify-end gap-1"
+                                            >
+                                              <input
+                                                type="text"
+                                                inputMode="numeric"
+                                                autoFocus
+                                                value={editingLineAmount}
+                                                onChange={(e) => setEditingLineAmount(e.target.value.replace(/\D/g, ''))}
+                                                onKeyDown={(e) => {
+                                                  if (e.key === 'Escape') setEditingLineKey(null);
+                                                }}
+                                                onFocus={(e) => e.target.select()}
+                                                className="w-24 text-right px-1.5 py-0.5 text-xs font-mono font-bold border border-violet-400 rounded bg-violet-50 text-violet-900 focus:outline-none focus:ring-1 focus:ring-violet-500"
+                                                placeholder="0"
+                                              />
+                                              <button
+                                                type="submit"
+                                                className="px-1.5 py-0.5 rounded bg-violet-600 text-white text-[10px] font-bold hover:bg-violet-700 cursor-pointer whitespace-nowrap"
+                                              >
+                                                Lưu
+                                              </button>
+                                            </form>
+                                          );
+                                        }
+                                        return onUpdateConsignmentItemPayout ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setEditingLineKey(rowKey);
+                                              setEditingLineAmount(String(line.ownerShareType === 'Fixed' ? line.ownerFixedAmount : line.ownerPayout));
+                                            }}
+                                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-violet-50 border border-transparent hover:border-violet-200 transition cursor-pointer"
+                                            title="Bấm để sửa số tiền trả chủ máy / thuê ngoài riêng cho đơn này"
+                                          >
+                                            <span>{line.ownerPayout.toLocaleString('vi-VN')}đ</span>
+                                            <span className="text-[10px] text-violet-500 font-sans font-semibold">✎</span>
+                                          </button>
+                                        ) : (
+                                          <span>{line.ownerPayout.toLocaleString('vi-VN')}đ</span>
+                                        );
+                                      })()}
+                                    </td>
+                                    <td className="py-2 px-3 text-center whitespace-nowrap">
+                                      {onMarkOwnerSettled ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => onMarkOwnerSettled([line.contractId], !line.ownerSettled)}
+                                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer border whitespace-nowrap ${
+                                            line.ownerSettled
+                                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                              : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                          }`}
+                                        >
+                                          {line.ownerSettled ? 'Đã trả' : 'Chưa trả'}
+                                        </button>
+                                      ) : (
+                                        <span className="text-[10px] font-bold text-gray-500 whitespace-nowrap">
+                                          {line.ownerSettled ? 'Đã trả' : 'Chưa trả'}
+                                        </span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
       ) : (
         <div className="space-y-4 sm:space-y-6">
       {/* Timeframe selector card */}
@@ -1633,391 +2226,6 @@ export default function RevenueDashboard({
           </div>
         </div>
       </div>
-
-      {/* Consignment / Revenue-Sharing Owner Settlement Section */}
-      {consignmentGroups.length > 0 && (
-        <div className="bg-white border border-violet-200/80 p-3.5 sm:p-6 rounded-xl sm:rounded-2xl shadow-xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-violet-100">
-            <div>
-              <div className="flex items-center gap-2">
-                <Users className="w-5 h-5 text-violet-600 shrink-0" />
-                <h3 className="text-base sm:text-lg font-black text-gray-900 tracking-tight">
-                  Đối Soát Máy Ký Gửi / Ăn Chia ({dateRange.label})
-                </h3>
-              </div>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Tự động tách doanh thu từng món (gồm cả phụ phí & giảm giá) theo tỷ lệ ăn chia của từng chủ máy.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="px-3 py-1 rounded-xl bg-violet-50 border border-violet-200 text-xs font-bold text-violet-800">
-                Tổng chia chủ: <span className="font-mono">{financials.totalOwnerPayout.toLocaleString('vi-VN')}đ</span>
-              </span>
-              <span className="px-3 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800">
-                Tiệm thực giữ: <span className="font-mono">{financials.shopNetRevenue.toLocaleString('vi-VN')}đ</span>
-              </span>
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            {consignmentGroups.map(group => {
-              const isExpanded = expandedOwnerKey === group.ownerKey;
-              const unsettledIds = Array.from(
-                new Set<string>(group.lines.filter(l => !l.ownerSettled).map(l => l.contractId))
-              );
-              const allIds = Array.from(new Set<string>(group.lines.map(l => l.contractId)));
-
-              return (
-                <div key={group.ownerKey} className="border border-gray-200 rounded-xl overflow-hidden bg-gray-50/40">
-                  <div className="p-3 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {editingOwnerKey === group.ownerKey && onRenameConsignmentOwner ? (
-                          <form
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              if (editingOwnerName.trim()) {
-                                onRenameConsignmentOwner(allIds, group.ownerName, editingOwnerName.trim());
-                              }
-                              setEditingOwnerKey(null);
-                            }}
-                            className="inline-flex items-center gap-1.5"
-                          >
-                            <input
-                              type="text"
-                              autoFocus
-                              value={editingOwnerName}
-                              onChange={(e) => setEditingOwnerName(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Escape') setEditingOwnerKey(null);
-                              }}
-                              onFocus={(e) => e.target.select()}
-                              className="px-2 py-1 text-sm font-bold border border-violet-400 rounded-lg bg-violet-50 text-gray-900 focus:outline-none focus:ring-1 focus:ring-violet-500"
-                              placeholder="Nhập tên mới"
-                            />
-                            <button
-                              type="submit"
-                              className="px-2 py-1 rounded-lg bg-violet-600 text-white text-xs font-bold hover:bg-violet-700 cursor-pointer"
-                            >
-                              Lưu
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingOwnerKey(null)}
-                              className="px-2 py-1 rounded-lg bg-gray-100 text-gray-600 text-xs font-bold hover:bg-gray-200 cursor-pointer"
-                            >
-                              Hủy
-                            </button>
-                          </form>
-                        ) : (
-                          <div className="inline-flex items-center gap-1.5">
-                            <span className="font-black text-sm sm:text-base text-gray-900">{group.ownerName}</span>
-                            {onRenameConsignmentOwner && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingOwnerKey(group.ownerKey);
-                                  setEditingOwnerName(group.ownerName);
-                                }}
-                                className="text-[11px] text-violet-600 hover:text-violet-800 hover:bg-violet-50 px-1.5 py-0.5 rounded cursor-pointer transition"
-                                title="Đổi tên chủ máy / nhóm đơn"
-                              >
-                                ✎
-                              </button>
-                            )}
-                          </div>
-                        )}
-                        {editingPhoneKey === group.ownerKey && onUpdateConsignmentOwnerPhone ? (
-                          <form
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              onUpdateConsignmentOwnerPhone(allIds, group.ownerKey, editingPhoneValue);
-                              setEditingPhoneKey(null);
-                            }}
-                            className="inline-flex items-center gap-1"
-                          >
-                            <input
-                              type="tel"
-                              autoFocus
-                              value={editingPhoneValue}
-                              onChange={(e) => setEditingPhoneValue(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Escape') setEditingPhoneKey(null);
-                              }}
-                              onFocus={(e) => e.target.select()}
-                              className="w-32 px-2 py-0.5 text-xs font-mono border border-violet-400 rounded-md bg-violet-50 text-gray-900 focus:outline-none focus:ring-1 focus:ring-violet-500"
-                              placeholder="Nhập SĐT..."
-                            />
-                            <button
-                              type="submit"
-                              className="px-2 py-0.5 rounded-md bg-violet-600 text-white text-[11px] font-bold hover:bg-violet-700 cursor-pointer"
-                            >
-                              Lưu
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingPhoneKey(null)}
-                              className="px-1.5 py-0.5 rounded-md bg-gray-100 text-gray-600 text-[11px] font-bold hover:bg-gray-200 cursor-pointer"
-                            >
-                              Hủy
-                            </button>
-                          </form>
-                        ) : onUpdateConsignmentOwnerPhone ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingPhoneKey(group.ownerKey);
-                              setEditingPhoneValue(group.ownerPhone || '');
-                            }}
-                            className="inline-flex items-center gap-1 text-xs font-mono text-gray-600 hover:text-violet-700 bg-gray-100 hover:bg-violet-50 px-2 py-0.5 rounded-md border border-transparent hover:border-violet-200 cursor-pointer transition"
-                            title="Bấm để sửa / thêm SĐT chủ máy"
-                          >
-                            <span>{group.ownerPhone || '+ Thêm SĐT'}</span>
-                            <span className="text-[10px] text-violet-500 font-sans">✎</span>
-                          </button>
-                        ) : (
-                          group.ownerPhone && (
-                            <span className="text-xs font-mono text-gray-500 bg-gray-100 px-2 py-0.5 rounded-md">
-                              {group.ownerPhone}
-                            </span>
-                          )
-                        )}
-                        <span className="text-[11px] font-bold text-violet-700 bg-violet-50 px-2 py-0.5 rounded-full border border-violet-200">
-                          {group.contractCount} đơn
-                        </span>
-                      </div>
-                      <div className="text-xs text-gray-500 mt-1 flex items-center gap-3 flex-wrap">
-                        <span>Tổng thu khách: <strong className="font-mono text-gray-800">{group.totalGrossRevenue.toLocaleString('vi-VN')}đ</strong></span>
-                        <span>Chủ máy nhận: <strong className="font-mono text-violet-700">{group.totalOwnerPayout.toLocaleString('vi-VN')}đ</strong></span>
-                        <span>Tiệm giữ: <strong className="font-mono text-emerald-700">{group.totalShopNet.toLocaleString('vi-VN')}đ</strong></span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 flex-wrap shrink-0">
-                      {group.unsettledPayout > 0 ? (
-                        <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-xs font-black text-amber-800 font-mono">
-                          Còn nợ: {group.unsettledPayout.toLocaleString('vi-VN')}đ
-                        </span>
-                      ) : (
-                        <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-700 flex items-center gap-1">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Đã thanh toán đủ
-                        </span>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => handleCopyOwnerStatement(group)}
-                        className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-700 flex items-center gap-1 cursor-pointer"
-                        title="Copy bảng kê để gửi Zalo cho chủ máy"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>{copiedOwnerKey === group.ownerKey ? 'Đã copy!' : 'Copy Zalo'}</span>
-                      </button>
-
-                      {onMarkOwnerSettled && unsettledIds.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => onMarkOwnerSettled(unsettledIds, true)}
-                          className="px-2.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Chốt đã trả</span>
-                        </button>
-                      )}
-
-                      {onMarkOwnerSettled && unsettledIds.length === 0 && allIds.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => onMarkOwnerSettled(allIds, false)}
-                          className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-600 text-xs font-bold cursor-pointer"
-                        >
-                          Hoàn tác
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => setExpandedOwnerKey(isExpanded ? null : group.ownerKey)}
-                        className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-xs font-bold text-gray-700 cursor-pointer"
-                      >
-                        {isExpanded ? 'Thu gọn' : `Chi tiết (${group.lines.length})`}
-                      </button>
-                    </div>
-                  </div>
-
-                  {isExpanded && (
-                    <div className="border-t border-gray-200 overflow-x-auto">
-                      <table className="w-full text-xs text-left">
-                        <thead className="bg-gray-100/80 text-gray-600 uppercase text-[10px] font-bold">
-                          <tr>
-                            <th className="py-2 px-3">Mã đơn</th>
-                            <th className="py-2 px-3">Thiết bị</th>
-                            <th className="py-2 px-3">Khách thuê</th>
-                            <th className="py-2 px-3">Ngày thuê</th>
-                            <th className="py-2 px-3 text-right">Doanh thu món</th>
-                            <th className="py-2 px-3 text-center">Tỷ lệ</th>
-                            <th className="py-2 px-3 text-right">Trả chủ máy</th>
-                            <th className="py-2 px-3 text-center">Trạng thái</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100 bg-white">
-                          {group.lines.map((line, i) => (
-                            <tr key={`${line.contractId}-${i}`} className="hover:bg-gray-50/70">
-                              <td className="py-2 px-3 font-mono font-bold text-gray-800">{line.contractCode}</td>
-                              <td className="py-2 px-3 font-semibold text-gray-700">
-                                {(() => {
-                                  const nameKey = `name::${line.contractId}::${line.cameraId}::${i}`;
-                                  if (editingItemNameKey === nameKey && onRenameConsignmentItem) {
-                                    return (
-                                      <form
-                                        onSubmit={(e) => {
-                                          e.preventDefault();
-                                          if (editingItemNameValue.trim()) {
-                                            onRenameConsignmentItem(line.contractId, line.cameraId, editingItemNameValue.trim());
-                                          }
-                                          setEditingItemNameKey(null);
-                                        }}
-                                        className="inline-flex items-center gap-1"
-                                      >
-                                        <input
-                                          type="text"
-                                          autoFocus
-                                          value={editingItemNameValue}
-                                          onChange={(e) => setEditingItemNameValue(e.target.value)}
-                                          onKeyDown={(e) => {
-                                            if (e.key === 'Escape') setEditingItemNameKey(null);
-                                          }}
-                                          onFocus={(e) => e.target.select()}
-                                          className="w-36 px-1.5 py-0.5 text-xs font-semibold border border-violet-400 rounded bg-violet-50 text-gray-900 focus:outline-none focus:ring-1 focus:ring-violet-500"
-                                        />
-                                        <button
-                                          type="submit"
-                                          className="px-1.5 py-0.5 rounded bg-violet-600 text-white text-[10px] font-bold hover:bg-violet-700 cursor-pointer"
-                                        >
-                                          Lưu
-                                        </button>
-                                      </form>
-                                    );
-                                  }
-                                  return onRenameConsignmentItem ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setEditingItemNameKey(nameKey);
-                                        setEditingItemNameValue(line.cameraName);
-                                      }}
-                                      className="inline-flex items-center gap-1 hover:text-violet-700 cursor-pointer text-left"
-                                      title="Bấm để đổi tên máy trên đơn này"
-                                    >
-                                      <span>{line.cameraName}</span>
-                                      <span className="text-[10px] text-violet-400">✎</span>
-                                    </button>
-                                  ) : (
-                                    <span>{line.cameraName}</span>
-                                  );
-                                })()}
-                              </td>
-                              <td className="py-2 px-3 text-gray-600">{line.customerName}</td>
-                              <td className="py-2 px-3 font-mono text-gray-500 whitespace-nowrap">
-                                {line.endDate && line.endDate !== line.startDate
-                                  ? `${formatDMY(line.startDate)} → ${formatDMY(line.endDate)}`
-                                  : formatDMY(line.startDate)}
-                              </td>
-                              <td className="py-2 px-3 text-right font-mono text-gray-700">{line.allocatedRevenue.toLocaleString('vi-VN')}đ</td>
-                              <td className="py-2 px-3 text-center font-mono font-bold text-violet-700">
-                                {line.ownerShareType === 'Fixed'
-                                  ? `${line.ownerFixedAmount.toLocaleString('vi-VN')}đ/đơn`
-                                  : `${line.ownerSharePercent}%`}
-                              </td>
-                              <td className="py-2 px-3 text-right font-mono font-black text-violet-700">
-                                {(() => {
-                                  const rowKey = `${line.contractId}::${line.cameraId}::${i}`;
-                                  if (editingLineKey === rowKey && onUpdateConsignmentItemPayout) {
-                                    return (
-                                      <form
-                                        onSubmit={(e) => {
-                                          e.preventDefault();
-                                          const rawNum = parseInt(editingLineAmount.replace(/\D/g, ''), 10);
-                                          onUpdateConsignmentItemPayout(
-                                            line.contractId,
-                                            line.cameraId,
-                                            isNaN(rawNum) ? 0 : rawNum
-                                          );
-                                          setEditingLineKey(null);
-                                        }}
-                                        className="inline-flex items-center justify-end gap-1"
-                                      >
-                                        <input
-                                          type="text"
-                                          inputMode="numeric"
-                                          autoFocus
-                                          value={editingLineAmount}
-                                          onChange={(e) => setEditingLineAmount(e.target.value.replace(/\D/g, ''))}
-                                          onKeyDown={(e) => {
-                                            if (e.key === 'Escape') setEditingLineKey(null);
-                                          }}
-                                          onFocus={(e) => e.target.select()}
-                                          className="w-24 text-right px-1.5 py-0.5 text-xs font-mono font-bold border border-violet-400 rounded bg-violet-50 text-violet-900 focus:outline-none focus:ring-1 focus:ring-violet-500"
-                                          placeholder="0"
-                                        />
-                                        <button
-                                          type="submit"
-                                          className="px-1.5 py-0.5 rounded bg-violet-600 text-white text-[10px] font-bold hover:bg-violet-700 cursor-pointer"
-                                        >
-                                          Lưu
-                                        </button>
-                                      </form>
-                                    );
-                                  }
-                                  return onUpdateConsignmentItemPayout ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setEditingLineKey(rowKey);
-                                        setEditingLineAmount(String(line.ownerShareType === 'Fixed' ? line.ownerFixedAmount : line.ownerPayout));
-                                      }}
-                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-violet-50 border border-transparent hover:border-violet-200 transition cursor-pointer"
-                                      title="Bấm để sửa số tiền trả chủ máy / thuê ngoài riêng cho đơn này"
-                                    >
-                                      <span>{line.ownerPayout.toLocaleString('vi-VN')}đ</span>
-                                      <span className="text-[10px] text-violet-500 font-sans font-semibold">✎</span>
-                                    </button>
-                                  ) : (
-                                    <span>{line.ownerPayout.toLocaleString('vi-VN')}đ</span>
-                                  );
-                                })()}
-                              </td>
-                              <td className="py-2 px-3 text-center">
-                                {onMarkOwnerSettled ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => onMarkOwnerSettled([line.contractId], !line.ownerSettled)}
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer border ${
-                                      line.ownerSettled
-                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                        : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                                    }`}
-                                  >
-                                    {line.ownerSettled ? 'Đã trả' : 'Chưa trả'}
-                                  </button>
-                                ) : (
-                                  <span className="text-[10px] font-bold text-gray-500">
-                                    {line.ownerSettled ? 'Đã trả' : 'Chưa trả'}
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
       {/* Long-Term Monthly Analytics Chart & Equipment widgets */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
