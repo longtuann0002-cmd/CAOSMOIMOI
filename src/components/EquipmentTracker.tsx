@@ -1492,18 +1492,6 @@ export default function EquipmentTracker({
                         </div>
                       )}
                     </div>
-
-                    <label className="flex items-center gap-2 pt-1 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(formState.allowOverlapBooking)}
-                        onChange={e => setFormState(prev => ({ ...prev, allowOverlapBooking: e.target.checked }))}
-                        className="w-4 h-4 rounded border-violet-300 text-violet-600 focus:ring-violet-500 cursor-pointer"
-                      />
-                      <span className="text-[11px] font-bold text-violet-900">
-                        Cho phép lên nhiều đơn trùng ngày (Dùng cho thẻ &quot;Máy thuê ngoài&quot; chung, không chặn trùng lịch)
-                      </span>
-                    </label>
                   </div>
                 )}
               </div>

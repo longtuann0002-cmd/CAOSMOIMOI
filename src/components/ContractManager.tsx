@@ -643,7 +643,7 @@ export default function ContractManager({
     customerDocType: 'CCCD' as const,
     customerDocNote: '',
     selectedCameraIds: [] as string[],
-    externalItems: [] as { id: string; cameraName: string; customerPrice: number; ownerName: string; ownerPayout: number }[],
+    externalItems: [] as { id: string; cameraName: string; customerPrice: number; ownerName: string; ownerPhone: string; ownerPayout: number }[],
     printCounts: {} as Record<string, number>,
     customOwnerPayouts: {} as Record<string, number>,
     customItemNames: {} as Record<string, string>,
@@ -1058,7 +1058,7 @@ export default function ContractManager({
       quantity: 1,
       ownershipType: 'Consigned' as const,
       ownerName: ext.ownerName.trim() || 'Thuê ngoài',
-      ownerPhone: '',
+      ownerPhone: (ext.ownerPhone || '').trim(),
       ownerShareType: 'Fixed' as const,
       ownerFixedAmount: ext.ownerPayout || 0
     }));
@@ -3641,6 +3641,7 @@ export default function ContractManager({
                               cameraName: '',
                               customerPrice: 0,
                               ownerName: '',
+                              ownerPhone: '',
                               ownerPayout: 0
                             }
                           ]
@@ -3733,6 +3734,25 @@ export default function ContractManager({
                               />
                             </div>
                             <div>
+                              <label className="block text-[10px] font-bold text-gray-600 mb-1 whitespace-nowrap">
+                                SĐT chủ thuê (Gộp nhóm nếu trùng)
+                              </label>
+                              <input
+                                type="tel"
+                                value={ext.ownerPhone}
+                                onChange={e =>
+                                  setNewContractForm(prev => ({
+                                    ...prev,
+                                    externalItems: (prev.externalItems || []).map(item =>
+                                      item.id === ext.id ? { ...item, ownerPhone: e.target.value } : item
+                                    )
+                                  }))
+                                }
+                                placeholder="VD: 09xx..."
+                                className="w-full border border-violet-200 rounded-lg px-2.5 py-1.5 text-xs font-mono bg-white focus:ring-1 focus:ring-violet-500 focus:outline-none text-gray-800"
+                              />
+                            </div>
+                            <div className="sm:col-span-2">
                               <label className="block text-[10px] font-bold text-gray-600 mb-1 whitespace-nowrap">
                                 Tiền trả chủ máy (Không tính ngày)
                               </label>

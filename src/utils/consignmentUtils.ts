@@ -235,7 +235,11 @@ export function buildConsignmentOwnerGroups(
 
     split.itemSplits.forEach(item => {
       if (item.ownershipType !== 'Consigned') return;
-      const ownerKey = item.ownerName.toLowerCase();
+      const phoneDigits = (item.ownerPhone || '').replace(/\D/g, '');
+      const ownerKey =
+        phoneDigits.length >= 6
+          ? `phone:${phoneDigits}`
+          : `name:${item.ownerName.toLowerCase()}`;
       let group = groups.get(ownerKey);
       if (!group) {
         group = {
@@ -255,6 +259,14 @@ export function buildConsignmentOwnerGroups(
 
       if (!group.ownerPhone && item.ownerPhone) {
         group.ownerPhone = item.ownerPhone;
+      }
+      if (
+        (group.ownerName === 'Thuê ngoài' || group.ownerName === 'Chủ máy ký gửi') &&
+        item.ownerName &&
+        item.ownerName !== 'Thuê ngoài' &&
+        item.ownerName !== 'Chủ máy ký gửi'
+      ) {
+        group.ownerName = item.ownerName;
       }
 
       if (!seenContractsPerOwner.has(ownerKey)) {
