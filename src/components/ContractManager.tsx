@@ -3626,8 +3626,8 @@ export default function ContractManager({
                 {/* Thêm máy thuê ngoài (không cần thêm vào Kho thiết bị) */}
                 <div className="mt-2.5 pt-2.5 border-t border-gray-200 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold text-violet-900">
-                      Máy thuê ngoài (Không thuộc kho)
+                    <span className="text-[11px] font-bold text-violet-900 whitespace-nowrap">
+                      Máy thuê ngoài <span className="hidden sm:inline">(Không thuộc kho)</span>
                     </span>
                     <button
                       type="button"
@@ -3647,7 +3647,7 @@ export default function ContractManager({
                           ]
                         }))
                       }
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold shadow-3xs transition cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold shadow-3xs transition cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Thêm máy thuê ngoài</span>
