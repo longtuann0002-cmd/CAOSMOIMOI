@@ -25,6 +25,7 @@ import {
   safeDeleteCameraOnSupabase,
   mergeCamerasByTimestamp,
   addDeletedCameraIds,
+  getDeletedCameraIds,
   flushPendingSupabaseSyncs,
   hasPendingSupabaseSync,
   subscribeToSupabaseChanges
@@ -325,6 +326,7 @@ export default function App() {
   const skipNextContractEffectSyncRef = useRef(false);
   const skipNextCameraEffectSyncRef = useRef(false);
   const skipNextCustomerEffectSyncRef = useRef(false);
+  const skipNextExpenseEffectSyncRef = useRef(false);
 
   // Active view tab state (default to 'calendar' as shown in screenshot)
   const [activeTab, setActiveTab] = useState<'calendar' | 'contracts' | 'equipment' | 'revenue' | 'customers' | 'expenses'>('calendar');
@@ -639,14 +641,13 @@ export default function App() {
         });
       }
       // Đồng bộ expenses thời gian thực đa thiết bị (PC <-> Mobile)
-      if (key === 'expenses' && Array.isArray(data) && data.length > 0) {
+      if (key === 'expenses' && Array.isArray(data)) {
+        const cleanExpenses = data.filter((e: any) => e && e.id && !e.id.startsWith('mock-exp-') && !/^exp-[1-9]$/.test(e.id));
         setExpenses(prev => {
-          const map = new Map<string, Expense>();
-          (data || []).forEach(e => { if (e && e.id) map.set(e.id, e); });
-          (prev || []).forEach(e => { if (e && e.id) map.set(e.id, e); });
-          const merged = Array.from(map.values());
-          saveStoredData('expenses', merged);
-          return merged;
+          if (JSON.stringify(cleanExpenses) === JSON.stringify(prev)) return prev;
+          skipNextExpenseEffectSyncRef.current = true;
+          saveStoredData('expenses', cleanExpenses);
+          return cleanExpenses;
         });
       }
     });
@@ -765,6 +766,7 @@ export default function App() {
   const isInitialLoadRef = useRef(true);
   const isInitialCamerasLoadRef = useRef(true);
   const isInitialCustomersLoadRef = useRef(true);
+  const isInitialExpensesLoadRef = useRef(true);
   const isDeletingRef = useRef(false);
 
   // Sync data states to local storage and Supabase/Firestore safely (Merge-before-write)
@@ -946,7 +948,15 @@ export default function App() {
 
   useEffect(() => {
     if (!loaded) return;
+    if (isInitialExpensesLoadRef.current) {
+      isInitialExpensesLoadRef.current = false;
+      return;
+    }
     saveStoredData('expenses', expenses);
+    if (skipNextExpenseEffectSyncRef.current) {
+      skipNextExpenseEffectSyncRef.current = false;
+      return;
+    }
     syncDataToFirestore('expenses_store', expenses);
     if (isSupabaseConfigured) {
       syncToSupabase('expenses', expenses);
@@ -1142,16 +1152,20 @@ export default function App() {
           cloudExpenses = cExp;
         }
 
-        // Lấy danh sách hợp đồng đã xóa từ Cloud (Supabase + Firestore) để không bao giờ khôi phục đơn đã bị xóa
-        const [cloudDeletedFs, cloudDeletedSb] = await Promise.all([
+        // Lấy danh sách hợp đồng & thiết bị đã xóa từ Cloud (Supabase + Firestore) để không bao giờ khôi phục mục đã bị xóa
+        const [cloudDeletedFs, cloudDeletedSb, cloudDeletedCamSb] = await Promise.all([
           fetchDataFromFirestore('deleted_contracts_store').catch(() => null),
-          isSupabaseConfigured ? fetchDeletedIdsFromSupabase().catch(() => null) : Promise.resolve(null)
+          isSupabaseConfigured ? fetchDeletedIdsFromSupabase().catch(() => null) : Promise.resolve(null),
+          isSupabaseConfigured ? fetchFromSupabase('deleted_cameras').catch(() => null) : Promise.resolve(null)
         ]);
         if (cloudDeletedFs && Array.isArray(cloudDeletedFs) && cloudDeletedFs.length > 0) {
           addDeletedContractIds(cloudDeletedFs);
         }
         if (cloudDeletedSb && Array.isArray(cloudDeletedSb) && cloudDeletedSb.length > 0) {
           addDeletedContractIds(cloudDeletedSb);
+        }
+        if (cloudDeletedCamSb && Array.isArray(cloudDeletedCamSb) && cloudDeletedCamSb.length > 0) {
+          addDeletedCameraIds(cloudDeletedCamSb);
         }
 
         // 2. Fallback / Redundant sync: Thử lấy contracts từ Firestore Cloud Doc
@@ -1360,19 +1374,20 @@ export default function App() {
       }
     }
 
-    // Refresh & Auto-merge from Cloud when switching back to tab (có cooldown 20s & chỉ tải khi updated_at đổi)
+    // Refresh & Auto-merge from Cloud when switching back to tab (có cooldown 8s & chỉ tải khi updated_at đổi)
     let lastVisibilitySyncAt = 0;
     const handleVisibilityOrFocus = async () => {
       if (document.visibilityState === 'visible') {
         const now = Date.now();
-        if (now - lastVisibilitySyncAt < 20000) return;
+        if (now - lastVisibilitySyncAt < 8000) return;
         lastVisibilitySyncAt = now;
 
         try {
           // 0. Kiểm tra tombstones trên Supabase CHỈ KHI có thay đổi
-          const [cloudDeletedFs, sbDeletedCheck] = await Promise.all([
+          const [cloudDeletedFs, sbDeletedCheck, sbDeletedCamCheck] = await Promise.all([
             fetchDataFromFirestore('deleted_contracts_store').catch(() => null),
-            isSupabaseConfigured ? fetchFromSupabaseIfChanged('deleted_contracts').catch(() => ({ changed: false, data: null })) : Promise.resolve({ changed: false, data: null })
+            isSupabaseConfigured ? fetchFromSupabaseIfChanged('deleted_contracts').catch(() => ({ changed: false, data: null })) : Promise.resolve({ changed: false, data: null }),
+            isSupabaseConfigured ? fetchFromSupabaseIfChanged('deleted_cameras').catch(() => ({ changed: false, data: null })) : Promise.resolve({ changed: false, data: null })
           ]);
           const combinedDeleted = [
             ...(Array.isArray(cloudDeletedFs) ? cloudDeletedFs : []),
@@ -1393,6 +1408,20 @@ export default function App() {
             });
           }
 
+          if (sbDeletedCamCheck.changed && Array.isArray(sbDeletedCamCheck.data) && sbDeletedCamCheck.data.length > 0) {
+            addDeletedCameraIds(sbDeletedCamCheck.data);
+            const delCamSet = getDeletedCameraIds();
+            setCameras(prev => {
+              const cleaned = prev.filter(c => !delCamSet.has(c.id));
+              if (cleaned.length !== prev.length) {
+                skipNextCameraEffectSyncRef.current = true;
+                saveStoredData('cameras', cleaned);
+                return cleaned;
+              }
+              return prev;
+            });
+          }
+
           // Nếu có dữ liệu tạo lúc offline đang chờ đẩy lên Supabase, đẩy ngay khi quay lại app
           if (isSupabaseConfigured && hasPendingSupabaseSync()) {
             const flushed = await flushPendingSupabaseSyncs({
@@ -1407,12 +1436,56 @@ export default function App() {
             }
           }
 
-          // 1. Tự động kéo contracts mới nhất CHỈ KHI updated_at trên Supabase thay đổi (tiết kiệm Egress)
+          // 1. Tự động kéo contracts, cameras, customers, expenses mới nhất CHỈ KHI updated_at trên Supabase thay đổi
           let cloudContracts: RentalContract[] | null = null;
           if (isSupabaseConfigured) {
-            const sbCheck = await fetchFromSupabaseIfChanged('contracts').catch(() => ({ changed: false, data: null }));
-            if (sbCheck.changed && Array.isArray(sbCheck.data)) {
-              cloudContracts = sbCheck.data;
+            const [sbContractsCheck, sbCamerasCheck, sbCustomersCheck, sbExpensesCheck] = await Promise.all([
+              fetchFromSupabaseIfChanged('contracts').catch(() => ({ changed: false, data: null })),
+              fetchFromSupabaseIfChanged('cameras').catch(() => ({ changed: false, data: null })),
+              fetchFromSupabaseIfChanged('customers').catch(() => ({ changed: false, data: null })),
+              fetchFromSupabaseIfChanged('expenses').catch(() => ({ changed: false, data: null }))
+            ]);
+
+            if (sbContractsCheck.changed && Array.isArray(sbContractsCheck.data)) {
+              cloudContracts = sbContractsCheck.data;
+            }
+
+            if (sbCamerasCheck.changed && Array.isArray(sbCamerasCheck.data)) {
+              setCameras(prev => {
+                const merged = mergeCameras(prev, sbCamerasCheck.data);
+                if (JSON.stringify(merged) === JSON.stringify(prev)) return prev;
+                skipNextCameraEffectSyncRef.current = true;
+                saveStoredData('cameras', merged);
+                return merged;
+              });
+            }
+
+            if (sbCustomersCheck.changed && Array.isArray(sbCustomersCheck.data)) {
+              const cleanCusts = sbCustomersCheck.data.filter(
+                (c: any) => c && c.id && !['cust-1', 'cust-2', 'cust-3', 'cust-4'].includes(c.id)
+              );
+              setCustomers(prev => {
+                const map = new Map<string, Customer>();
+                (prev || []).forEach(c => { if (c && c.id) map.set(c.id, c); });
+                cleanCusts.forEach((c: Customer) => { if (c && c.id) map.set(c.id, { ...(map.get(c.id) || {}), ...c }); });
+                const merged = Array.from(map.values());
+                if (JSON.stringify(merged) === JSON.stringify(prev)) return prev;
+                skipNextCustomerEffectSyncRef.current = true;
+                saveStoredData('customers', merged);
+                return merged;
+              });
+            }
+
+            if (sbExpensesCheck.changed && Array.isArray(sbExpensesCheck.data)) {
+              const cleanExps = sbExpensesCheck.data.filter(
+                (e: any) => e && e.id && !e.id.startsWith('mock-exp-') && !/^exp-[1-9]$/.test(e.id)
+              );
+              setExpenses(prev => {
+                if (JSON.stringify(cleanExps) === JSON.stringify(prev)) return prev;
+                skipNextExpenseEffectSyncRef.current = true;
+                saveStoredData('expenses', cleanExps);
+                return cleanExps;
+              });
             }
           } else {
             cloudContracts = await fetchFullContractsFromFirestore().catch(() => null);
@@ -1456,12 +1529,14 @@ export default function App() {
     };
 
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
     window.addEventListener('online', handleOnline);
 
     return () => {
       if (brandChannel) brandChannel.close();
       if (profileChannel) profileChannel.close();
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
       window.removeEventListener('online', handleOnline);
     };
   }, []);
@@ -1657,7 +1732,13 @@ export default function App() {
         activeContracts = merged;
       }
 
-      // 3. Kéo cameras
+      // 3. Kéo cameras & deleted_cameras
+      if (isSupabaseConfigured) {
+        const cloudDeletedCams = await fetchFromSupabase('deleted_cameras').catch(() => null);
+        if (Array.isArray(cloudDeletedCams) && cloudDeletedCams.length > 0) {
+          addDeletedCameraIds(cloudDeletedCams);
+        }
+      }
       const cloudCameras = isSupabaseConfigured
         ? await fetchFromSupabase('cameras').catch(() => null)
         : await fetchDataFromFirestore('cameras_store').catch(() => null);
@@ -1665,6 +1746,7 @@ export default function App() {
         // Merge để không mất thiết bị mới chưa kịp sync cloud khi đăng nhập lại
         setCameras(prev => {
           const merged = mergeCameras(prev, cloudCameras);
+          skipNextCameraEffectSyncRef.current = true;
           saveStoredData('cameras', merged);
           return merged;
         });
@@ -1676,8 +1758,20 @@ export default function App() {
         : await fetchDataFromFirestore('customers_store').catch(() => null);
       if (cloudCustomers && Array.isArray(cloudCustomers) && cloudCustomers.length > 0) {
         const cleanCusts = cloudCustomers.filter((c: any) => c && c.id && !['cust-1', 'cust-2', 'cust-3', 'cust-4'].includes(c.id));
+        skipNextCustomerEffectSyncRef.current = true;
         setCustomers(cleanCusts);
         saveStoredData('customers', cleanCusts);
+      }
+
+      // 4b. Kéo expenses
+      const cloudExpenses = isSupabaseConfigured
+        ? await fetchFromSupabase('expenses').catch(() => null)
+        : await fetchDataFromFirestore('expenses_store').catch(() => null);
+      if (cloudExpenses && Array.isArray(cloudExpenses)) {
+        const cleanExps = cloudExpenses.filter((e: any) => e && e.id && !e.id.startsWith('mock-exp-') && !/^exp-[1-9]$/.test(e.id));
+        skipNextExpenseEffectSyncRef.current = true;
+        setExpenses(cleanExps);
+        saveStoredData('expenses', cleanExps);
       }
 
       // 5. Kéo brand settings
