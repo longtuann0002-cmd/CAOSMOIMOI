@@ -94,6 +94,9 @@ export default function RevenueDashboard({
   const [showReceivablesModal, setShowReceivablesModal] = useState<boolean>(false);
   const [receivablesModalTab, setReceivablesModalTab] = useState<'debt' | 'deposit'>('debt');
 
+  // State for KPI card detail modals ('revenue' | 'expenses' | 'profit')
+  const [kpiDetailModal, setKpiDetailModal] = useState<'revenue' | 'expenses' | 'profit' | null>(null);
+
   // View mode switcher: 'overview' | 'daily_closing' | 'consignment'
   const [dashboardViewMode, setDashboardViewMode] = useState<'overview' | 'daily_closing' | 'consignment'>('overview');
 
@@ -273,7 +276,7 @@ export default function RevenueDashboard({
   };
 
   // Lock body scroll whenever modal is open
-  useScrollLock(Boolean(selectedCameraForModal || showReceivablesModal || showReceiptModal));
+  useScrollLock(Boolean(selectedCameraForModal || showReceivablesModal || showReceiptModal || kpiDetailModal));
 
   // Equipment table search and filter
   const [equipmentSearch, setEquipmentSearch] = useState<string>('');
@@ -527,6 +530,30 @@ export default function RevenueDashboard({
   const [editingItemNameValue, setEditingItemNameValue] = useState<string>('');
   const [editingPhoneKey, setEditingPhoneKey] = useState<string | null>(null);
   const [editingPhoneValue, setEditingPhoneValue] = useState<string>('');
+  const [consignmentSearch, setConsignmentSearch] = useState<string>('');
+  const [consignmentStatusFilter, setConsignmentStatusFilter] = useState<'all' | 'unsettled' | 'settled'>('all');
+
+  const filteredConsignmentGroups = useMemo(() => {
+    const q = consignmentSearch.trim();
+    return consignmentGroups.filter(group => {
+      if (consignmentStatusFilter === 'unsettled' && group.unsettledPayout <= 0) return false;
+      if (consignmentStatusFilter === 'settled' && group.unsettledPayout > 0) return false;
+      if (!q) return true;
+      const groupText = `${group.ownerName} ${group.ownerPhone} ${group.lines.map(l => `${l.contractCode} ${l.cameraName} ${l.customerName}`).join(' ')}`;
+      return smartMatch(groupText, q);
+    });
+  }, [consignmentGroups, consignmentSearch, consignmentStatusFilter]);
+
+  const filteredConsignmentTotals = useMemo(() => {
+    return filteredConsignmentGroups.reduce(
+      (acc, g) => ({
+        totalOwnerPayout: acc.totalOwnerPayout + g.totalOwnerPayout,
+        totalShopNet: acc.totalShopNet + g.totalShopNet,
+        unsettledPayout: acc.unsettledPayout + g.unsettledPayout
+      }),
+      { totalOwnerPayout: 0, totalShopNet: 0, unsettledPayout: 0 }
+    );
+  }, [filteredConsignmentGroups]);
 
   const handleCopyOwnerStatement = (group: ReturnType<typeof buildConsignmentOwnerGroups>[number]) => {
     const linesText = group.lines
@@ -1475,16 +1502,138 @@ export default function RevenueDashboard({
           </div>
         </div>
       ) : dashboardViewMode === 'consignment' ? (
-        <div className="space-y-4 sm:space-y-6 animate-fade-in">
-          {consignmentGroups.length === 0 ? (
+        <div className="space-y-4 sm:space-y-5 animate-fade-in">
+          {/* Bộ lọc riêng cho Đối Soát Ký Gửi */}
+          <div className="bg-white border border-violet-200/80 p-3 sm:p-4 rounded-xl sm:rounded-2xl shadow-xs space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              {/* Ô tìm kiếm */}
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-violet-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={consignmentSearch}
+                  onChange={(e) => setConsignmentSearch(e.target.value)}
+                  placeholder="Tìm tên chủ máy, SĐT, mã đơn, tên máy, khách..."
+                  className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm bg-gray-50 focus:bg-white border border-gray-200 focus:border-violet-400 rounded-xl focus:outline-none focus:ring-2 focus:ring-violet-500/20 text-gray-800"
+                />
+                {consignmentSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setConsignmentSearch('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Lọc trạng thái thanh toán */}
+              <div className="grid grid-cols-3 sm:flex items-center gap-1.5 shrink-0">
+                {[
+                  { id: 'all' as const, label: 'Tất cả', count: consignmentGroups.length },
+                  { id: 'unsettled' as const, label: 'Còn nợ', count: consignmentGroups.filter(g => g.unsettledPayout > 0).length },
+                  { id: 'settled' as const, label: 'Đã trả đủ', count: consignmentGroups.filter(g => g.unsettledPayout <= 0).length }
+                ].map(st => {
+                  const active = consignmentStatusFilter === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setConsignmentStatusFilter(st.id)}
+                      className={`px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold border transition cursor-pointer whitespace-nowrap flex items-center justify-center gap-1 ${
+                        active
+                          ? st.id === 'unsettled'
+                            ? 'bg-amber-500 border-amber-500 text-white shadow-xs'
+                            : st.id === 'settled'
+                              ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                              : 'bg-violet-600 border-violet-600 text-white shadow-xs'
+                          : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                      }`}
+                    >
+                      <span>{st.label}</span>
+                      <span className={`px-1.5 py-0.2 rounded-full text-[9.5px] font-extrabold ${
+                        active ? 'bg-white/25 text-white' : 'bg-gray-200/80 text-gray-600'
+                      }`}>
+                        {st.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Lọc khoảng thời gian */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap pt-2 border-t border-gray-100">
+              <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mr-1 whitespace-nowrap shrink-0">
+                Thời gian:
+              </span>
+              {[
+                { id: 'all', label: 'Tất cả' },
+                { id: 'today', label: 'Hôm nay' },
+                { id: 'this-week', label: 'Tuần này' },
+                { id: 'this-month', label: 'Tháng này' },
+                { id: 'last-month', label: 'Tháng trước' },
+                { id: 'custom', label: 'Tùy chỉnh ngày' }
+              ].map(t => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTimeframe(t.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0 border ${
+                    timeframe === t.id
+                      ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
+                      : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+              {timeframe === 'custom' && (
+                <div className="flex items-center gap-1.5 ml-1 shrink-0">
+                  <input
+                    type="date"
+                    value={customStart}
+                    onChange={(e) => setCustomStart(e.target.value)}
+                    className="border border-gray-200 rounded-lg px-2 py-1 text-[11px] font-mono bg-white"
+                  />
+                  <span className="text-gray-400 text-xs">→</span>
+                  <input
+                    type="date"
+                    value={customEnd}
+                    onChange={(e) => setCustomEnd(e.target.value)}
+                    className="border border-gray-200 rounded-lg px-2 py-1 text-[11px] font-mono bg-white"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {filteredConsignmentGroups.length === 0 ? (
             <div className="bg-white border border-violet-200/80 p-8 rounded-2xl text-center space-y-2 shadow-xs">
               <Users className="w-10 h-10 text-violet-300 mx-auto" />
               <h3 className="text-sm sm:text-base font-bold text-gray-800">
-                Chưa có đơn ký gửi / thuê ngoài nào ({dateRange.label})
+                {consignmentGroups.length === 0
+                  ? `Chưa có đơn ký gửi / thuê ngoài nào (${dateRange.label})`
+                  : 'Không tìm thấy nhóm đối soát nào khớp bộ lọc'}
               </h3>
               <p className="text-xs text-gray-500">
-                Khi lên đơn có chọn máy ký gửi hoặc bấm &quot;+ Thêm máy thuê ngoài&quot;, số liệu đối soát sẽ tự động hiện tại đây.
+                {consignmentGroups.length === 0
+                  ? 'Khi lên đơn có chọn máy ký gửi hoặc bấm "+ Thêm máy thuê ngoài", số liệu đối soát sẽ tự động hiện tại đây.'
+                  : 'Thử đổi từ khóa tìm kiếm, trạng thái thanh toán hoặc khoảng thời gian.'}
               </p>
+              {(consignmentSearch || consignmentStatusFilter !== 'all' || timeframe !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConsignmentSearch('');
+                    setConsignmentStatusFilter('all');
+                    setTimeframe('all');
+                  }}
+                  className="mt-2 px-3 py-1.5 rounded-lg bg-violet-50 text-violet-700 border border-violet-200 text-xs font-bold hover:bg-violet-100 cursor-pointer"
+                >
+                  Đặt lại bộ lọc
+                </button>
+              )}
             </div>
           ) : (
             <div className="bg-white border border-violet-200/80 p-3 sm:p-6 rounded-xl sm:rounded-2xl shadow-xs space-y-3.5 sm:space-y-4">
@@ -1497,23 +1646,23 @@ export default function RevenueDashboard({
                     </h3>
                   </div>
                   <p className="text-[11px] sm:text-xs text-gray-500 mt-0.5 leading-snug">
-                    Tự động tách doanh thu từng món theo tỷ lệ hoặc số tiền cố định của từng chủ máy.
+                    Đang hiển thị {filteredConsignmentGroups.length} chủ máy / nơi thuê.
                   </p>
                 </div>
                 <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
                   <div className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-violet-50 border border-violet-200 text-[11px] sm:text-xs font-bold text-violet-800 whitespace-nowrap flex items-center justify-between sm:justify-start gap-1">
                     <span>Tổng chia chủ:</span>
-                    <span className="font-mono font-black">{financials.totalOwnerPayout.toLocaleString('vi-VN')}đ</span>
+                    <span className="font-mono font-black">{filteredConsignmentTotals.totalOwnerPayout.toLocaleString('vi-VN')}đ</span>
                   </div>
                   <div className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] sm:text-xs font-bold text-emerald-800 whitespace-nowrap flex items-center justify-between sm:justify-start gap-1">
                     <span>Tiệm giữ:</span>
-                    <span className="font-mono font-black">{financials.shopNetRevenue.toLocaleString('vi-VN')}đ</span>
+                    <span className="font-mono font-black">{filteredConsignmentTotals.totalShopNet.toLocaleString('vi-VN')}đ</span>
                   </div>
                 </div>
               </div>
 
               <div className="space-y-3">
-                {consignmentGroups.map(group => {
+                {filteredConsignmentGroups.map(group => {
                   const isExpanded = expandedOwnerKey === group.ownerKey;
                   const unsettledIds = Array.from(
                     new Set<string>(group.lines.filter(l => !l.ownerSettled).map(l => l.contractId))
@@ -2157,23 +2306,33 @@ export default function RevenueDashboard({
       {/* Financial KPIs Cards Grid - Highly optimized for Mobile */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4">
         {/* Card 1: Total Revenue */}
-        <div className="bg-white border border-gray-200 p-2.5 sm:p-5 rounded-xl sm:rounded-2xl shadow-xs flex items-center gap-2 sm:gap-4 hover:shadow-md transition-all">
-          <div className="p-2 sm:p-3.5 rounded-lg sm:rounded-xl bg-orange-50 text-orange-600 shrink-0">
+        <div
+          onClick={() => setKpiDetailModal('revenue')}
+          className="bg-white border border-gray-200 p-2.5 sm:p-5 rounded-xl sm:rounded-2xl shadow-xs flex items-center gap-2 sm:gap-4 hover:shadow-md hover:border-orange-300 hover:ring-2 hover:ring-orange-200/50 transition-all cursor-pointer group"
+          title="Bấm để xem chi tiết các đơn tạo doanh thu"
+        >
+          <div className="p-2 sm:p-3.5 rounded-lg sm:rounded-xl bg-orange-50 text-orange-600 shrink-0 group-hover:scale-105 transition-transform">
             <DollarSign className="w-4 h-4 sm:w-6 sm:h-6" />
           </div>
           <div className="min-w-0 flex-1">
-            <span className="text-gray-500 text-[9px] sm:text-xs font-bold block uppercase tracking-wider truncate">
-              {financials.totalOwnerPayout > 0 ? 'Doanh Thu Tiệm Nhận' : 'Tổng Doanh Thu'}
-            </span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-gray-500 text-[9px] sm:text-xs font-bold block uppercase tracking-wider truncate">
+                {financials.totalOwnerPayout > 0 ? 'Doanh Thu Tiệm Nhận' : 'Tổng Doanh Thu'}
+              </span>
+              <span className="text-[8px] sm:text-[9px] text-orange-600 bg-orange-50 px-1 py-0.2 rounded font-black hidden sm:inline-block shrink-0">Chi tiết ➔</span>
+            </div>
             <span className="font-mono text-xs sm:text-xl font-black text-gray-900 block truncate mt-0.5">
               {(financials.totalOwnerPayout > 0 ? financials.shopNetRevenue : financials.totalRevenue).toLocaleString()} đ
             </span>
-            <span className="text-[9px] sm:text-[10px] text-green-600 font-bold block mt-0.5 truncate">
-              {financials.totalOwnerPayout > 0
-                ? `Tổng thu khách: ${financials.totalRevenue.toLocaleString()}đ • Chia chủ: ${financials.totalOwnerPayout.toLocaleString()}đ`
-                : financials.totalExtraFee > 0
-                  ? `Thực thu (gồm +${financials.totalExtraFee.toLocaleString()}đ phụ phí)`
-                  : 'Thực thu'}
+            <span className="text-[9px] sm:text-[10px] text-green-600 font-bold block mt-0.5 truncate flex items-center gap-1">
+              <span className="truncate">
+                {financials.totalOwnerPayout > 0
+                  ? `Tổng thu khách: ${financials.totalRevenue.toLocaleString()}đ • Chia chủ: ${financials.totalOwnerPayout.toLocaleString()}đ`
+                  : financials.totalExtraFee > 0
+                    ? `Thực thu (gồm +${financials.totalExtraFee.toLocaleString()}đ phụ phí)`
+                    : 'Thực thu'}
+              </span>
+              <span className="text-gray-400 font-normal sm:hidden shrink-0">• Xem ➔</span>
             </span>
           </div>
         </div>
@@ -2201,27 +2360,45 @@ export default function RevenueDashboard({
         </div>
 
         {/* Card 3: Total Expenses */}
-        <div className="bg-white border border-gray-200 p-2.5 sm:p-5 rounded-xl sm:rounded-2xl shadow-xs flex items-center gap-2 sm:gap-4 hover:shadow-md transition-all">
-          <div className="p-2 sm:p-3.5 rounded-lg sm:rounded-xl bg-rose-50 text-rose-600 shrink-0">
+        <div
+          onClick={() => setKpiDetailModal('expenses')}
+          className="bg-white border border-gray-200 p-2.5 sm:p-5 rounded-xl sm:rounded-2xl shadow-xs flex items-center gap-2 sm:gap-4 hover:shadow-md hover:border-rose-300 hover:ring-2 hover:ring-rose-200/50 transition-all cursor-pointer group"
+          title="Bấm để xem chi tiết các khoản chi phí kho"
+        >
+          <div className="p-2 sm:p-3.5 rounded-lg sm:rounded-xl bg-rose-50 text-rose-600 shrink-0 group-hover:scale-105 transition-transform">
             <TrendingDown className="w-4 h-4 sm:w-6 sm:h-6" />
           </div>
           <div className="min-w-0 flex-1">
-            <span className="text-gray-500 text-[9px] sm:text-xs font-bold block uppercase tracking-wider truncate">Tổng Chi Phí Kho</span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-gray-500 text-[9px] sm:text-xs font-bold block uppercase tracking-wider truncate">Tổng Chi Phí Kho</span>
+              <span className="text-[8px] sm:text-[9px] text-rose-600 bg-rose-50 px-1 py-0.2 rounded font-black hidden sm:inline-block shrink-0">Chi tiết ➔</span>
+            </div>
             <span className="font-mono text-xs sm:text-xl font-black text-gray-900 block truncate mt-0.5">{financials.totalExpenses.toLocaleString()} đ</span>
-            <span className="text-[9px] sm:text-[10px] text-rose-600 block font-bold mt-0.5 truncate">Bảo dưỡng & máy</span>
+            <span className="text-[9px] sm:text-[10px] text-rose-600 font-bold mt-0.5 truncate flex items-center gap-1">
+              <span className="truncate">{filteredExpenses.length} khoản chi • Bảo dưỡng & máy</span>
+              <span className="text-gray-400 font-normal sm:hidden shrink-0">• Xem ➔</span>
+            </span>
           </div>
         </div>
 
         {/* Card 4: Net Profits */}
-        <div className="bg-white border border-gray-200 p-2.5 sm:p-5 rounded-xl sm:rounded-2xl shadow-xs flex items-center gap-2 sm:gap-4 hover:shadow-md transition-all">
-          <div className={`p-2 sm:p-3.5 rounded-lg sm:rounded-xl shrink-0 ${financials.netProfit >= 0 ? 'bg-indigo-50 text-indigo-600' : 'bg-red-50 text-red-600'}`}>
+        <div
+          onClick={() => setKpiDetailModal('profit')}
+          className="bg-white border border-gray-200 p-2.5 sm:p-5 rounded-xl sm:rounded-2xl shadow-xs flex items-center gap-2 sm:gap-4 hover:shadow-md hover:border-indigo-300 hover:ring-2 hover:ring-indigo-200/50 transition-all cursor-pointer group"
+          title="Bấm để xem bảng phân tích Lợi Nhuận Thuần"
+        >
+          <div className={`p-2 sm:p-3.5 rounded-lg sm:rounded-xl shrink-0 group-hover:scale-105 transition-transform ${financials.netProfit >= 0 ? 'bg-indigo-50 text-indigo-600' : 'bg-red-50 text-red-600'}`}>
             <TrendingUp className="w-4 h-4 sm:w-6 sm:h-6" />
           </div>
           <div className="min-w-0 flex-1">
-            <span className="text-gray-500 text-[9px] sm:text-xs font-bold block uppercase tracking-wider truncate font-sans">Lợi Nhuận Thuần</span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-gray-500 text-[9px] sm:text-xs font-bold block uppercase tracking-wider truncate font-sans">Lợi Nhuận Thuần</span>
+              <span className="text-[8px] sm:text-[9px] text-indigo-600 bg-indigo-50 px-1 py-0.2 rounded font-black hidden sm:inline-block shrink-0">Chi tiết ➔</span>
+            </div>
             <span className="font-mono text-xs sm:text-xl font-black text-gray-900 block truncate mt-0.5">{(financials.netProfit).toLocaleString()} đ</span>
-            <span className="text-[9px] sm:text-[10px] text-indigo-600 font-bold block mt-0.5 truncate">
-              {financials.totalOwnerPayout > 0 ? 'Đã trừ chia chủ & chi phí' : 'Tạm tính ròng'}
+            <span className="text-[9px] sm:text-[10px] text-indigo-600 font-bold mt-0.5 truncate flex items-center gap-1">
+              <span className="truncate">{financials.totalOwnerPayout > 0 ? 'Đã trừ chia chủ & chi phí' : 'Tạm tính ròng'}</span>
+              <span className="text-gray-400 font-normal sm:hidden shrink-0">• Xem ➔</span>
             </span>
           </div>
         </div>
@@ -3634,6 +3811,319 @@ export default function RevenueDashboard({
               </button>
             </div>
 
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 2B: KPI CARDS DETAIL MODAL (REVENUE / EXPENSES / NET PROFIT)        */}
+      {/* ========================================================================= */}
+      {kpiDetailModal && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 pt-[max(16px,env(safe-area-inset-top,16px))] pb-[max(28px,calc(env(safe-area-inset-bottom,0px)+16px))] z-[9999] animate-fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setKpiDetailModal(null);
+          }}
+          onTouchMove={(e) => {
+            if (e.target === e.currentTarget) e.preventDefault();
+          }}
+        >
+          <div className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden self-center animate-scale-up border border-gray-200 flex flex-col max-h-[85vh] sm:max-h-[88vh] my-auto">
+            {/* Header */}
+            <div className={`text-white px-4 sm:px-6 py-3.5 sm:py-4 flex justify-between items-center shrink-0 ${
+              kpiDetailModal === 'revenue'
+                ? 'bg-gradient-to-r from-orange-600 to-amber-600'
+                : kpiDetailModal === 'expenses'
+                  ? 'bg-gradient-to-r from-rose-600 to-pink-700'
+                  : financials.netProfit >= 0
+                    ? 'bg-gradient-to-r from-indigo-600 to-violet-700'
+                    : 'bg-gradient-to-r from-red-600 to-rose-700'
+            }`}>
+              <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                <div className="p-2 bg-white/20 rounded-xl shrink-0">
+                  {kpiDetailModal === 'revenue' ? (
+                    <DollarSign className="w-5 h-5 text-white" />
+                  ) : kpiDetailModal === 'expenses' ? (
+                    <TrendingDown className="w-5 h-5 text-white" />
+                  ) : (
+                    <TrendingUp className="w-5 h-5 text-white" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-extrabold text-sm sm:text-lg truncate">
+                    {kpiDetailModal === 'revenue'
+                      ? (financials.totalOwnerPayout > 0 ? 'Chi Tiết Doanh Thu Tiệm Nhận' : 'Chi Tiết Tổng Doanh Thu')
+                      : kpiDetailModal === 'expenses'
+                        ? 'Chi Tiết Tổng Chi Phí Kho'
+                        : 'Phân Tích Lợi Nhuận Thuần'}
+                  </h3>
+                  <p className="text-[10px] sm:text-xs text-white/85 mt-0.5 truncate">
+                    Kỳ thống kê: <b>{dateRange.label}</b>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setKpiDetailModal(null)}
+                className="text-white hover:text-white/70 text-2xl font-bold p-1 leading-none shrink-0 cursor-pointer"
+              >
+                &times;
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-3.5 sm:p-5 overflow-y-auto flex-1 space-y-3 bg-gray-50/60">
+              {kpiDetailModal === 'revenue' && (() => {
+                const revenueContracts = filteredContracts
+                  .filter(c => c.status !== 'Cancelled')
+                  .map(c => {
+                    const actualPaid = c.status === 'Completed'
+                      ? Math.max(c.paidAmount || 0, (c.totalPrice || 0) + (c.extraFee || 0))
+                      : (c.paidAmount || 0);
+                    const split = calculateContractOwnerSplit(c, cameras, true);
+                    return {
+                      contract: c,
+                      actualPaid,
+                      ownerPayout: split.ownerPayoutTotal,
+                      shopNet: actualPaid - split.ownerPayoutTotal
+                    };
+                  })
+                  .filter(item => item.actualPaid > 0 || item.ownerPayout > 0)
+                  .sort((a, b) => (b.contract.startDate || '').localeCompare(a.contract.startDate || ''));
+
+                return (
+                  <>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="bg-white border border-gray-200 rounded-xl p-2.5">
+                        <span className="text-[10px] font-bold text-gray-500 uppercase block">Tổng thu khách</span>
+                        <span className="font-mono text-xs sm:text-sm font-black text-gray-900">{financials.totalRevenue.toLocaleString()}đ</span>
+                      </div>
+                      <div className="bg-white border border-purple-200 rounded-xl p-2.5">
+                        <span className="text-[10px] font-bold text-purple-600 uppercase block">Chia chủ máy</span>
+                        <span className="font-mono text-xs sm:text-sm font-black text-purple-700">{financials.totalOwnerPayout.toLocaleString()}đ</span>
+                      </div>
+                      <div className="bg-white border border-emerald-200 rounded-xl p-2.5">
+                        <span className="text-[10px] font-bold text-emerald-700 uppercase block">Tiệm thực nhận</span>
+                        <span className="font-mono text-xs sm:text-sm font-black text-emerald-700">{financials.shopNetRevenue.toLocaleString()}đ</span>
+                      </div>
+                    </div>
+
+                    {revenueContracts.length === 0 ? (
+                      <div className="text-center py-8 text-sm text-gray-500 font-medium bg-white rounded-xl border border-gray-200">
+                        Chưa có đơn hàng nào phát sinh tiền thu trong kỳ này.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {revenueContracts.map(({ contract: c, actualPaid, ownerPayout, shopNet }) => (
+                          <div key={c.id} className="bg-white border border-gray-200 rounded-xl p-3 space-y-1.5 shadow-3xs">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-mono text-[11px] font-black text-orange-700 bg-orange-50 px-1.5 py-0.5 rounded">
+                                    {c.contractCode || c.id.slice(0, 8)}
+                                  </span>
+                                  <span className="font-bold text-xs sm:text-sm text-gray-900 truncate">{c.customerName}</span>
+                                </div>
+                                <p className="text-[11px] text-gray-500 mt-0.5">
+                                  Ngày thuê: {(c.startDate || '').split('-').reverse().join('/')} → {(c.endDate || '').split('-').reverse().join('/')}
+                                </p>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <span className="font-mono text-xs sm:text-sm font-black text-emerald-700 block">
+                                  {shopNet.toLocaleString()}đ
+                                </span>
+                                <span className="text-[10px] text-gray-500 block">
+                                  Thu: {actualPaid.toLocaleString()}đ{ownerPayout > 0 ? ` • Chủ: ${ownerPayout.toLocaleString()}đ` : ''}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {(c.items || []).map((item, idx) => (
+                                <span key={idx} className="text-[10px] font-semibold bg-gray-100 text-gray-700 px-1.5 py-0.5 rounded">
+                                  {item.cameraName}{item.quantity > 1 ? ` x${item.quantity}` : ''}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+
+              {kpiDetailModal === 'expenses' && (() => {
+                const categoryLabels: Record<string, string> = {
+                  Maintenance: 'Bảo dưỡng',
+                  Equipment: 'Nhập máy / Thiết bị',
+                  Marketing: 'Marketing',
+                  Utilities: 'Điện nước / Internet',
+                  Rent: 'Thuê mặt bằng',
+                  Other: 'Chi phí khác'
+                };
+                const sortedExpenses = [...filteredExpenses].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+                const byCategory = sortedExpenses.reduce<Record<string, number>>((acc, e) => {
+                  const key = e.category || 'Other';
+                  acc[key] = (acc[key] || 0) + (e.amount || 0);
+                  return acc;
+                }, {});
+
+                return (
+                  <>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {Object.entries(byCategory).map(([cat, total]) => (
+                        <div key={cat} className="bg-white border border-rose-100 rounded-xl p-2.5">
+                          <span className="text-[10px] font-bold text-gray-500 uppercase block truncate">{categoryLabels[cat] || cat}</span>
+                          <span className="font-mono text-xs sm:text-sm font-black text-rose-700">{total.toLocaleString()}đ</span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {sortedExpenses.length === 0 ? (
+                      <div className="text-center py-8 text-sm text-gray-500 font-medium bg-white rounded-xl border border-gray-200">
+                        Không có khoản chi phí kho nào trong kỳ này.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {sortedExpenses.map(e => (
+                          <div key={e.id} className="bg-white border border-gray-200 rounded-xl p-3 flex items-center justify-between gap-2 shadow-3xs">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[10px] font-bold bg-rose-50 text-rose-700 px-1.5 py-0.5 rounded">
+                                  {categoryLabels[e.category] || e.category}
+                                </span>
+                                <span className="font-bold text-xs sm:text-sm text-gray-900 truncate">{e.description}</span>
+                              </div>
+                              <p className="text-[11px] text-gray-500 mt-0.5">
+                                Ngày: {(e.date || '').split('-').reverse().join('/')} {e.operator ? `• Người chi: ${e.operator}` : ''}
+                              </p>
+                            </div>
+                            <span className="font-mono text-xs sm:text-sm font-black text-rose-700 shrink-0">
+                              -{e.amount.toLocaleString()}đ
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+
+              {kpiDetailModal === 'profit' && (
+                <div className="space-y-3">
+                  <div className="bg-white border border-gray-200 rounded-2xl divide-y divide-gray-100 overflow-hidden shadow-3xs">
+                    <div className="p-3 sm:p-3.5 flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs sm:text-sm font-bold text-gray-900 block">1. Tổng thu khách (đã thu)</span>
+                        <span className="text-[11px] text-gray-500">Tiền khách đã thanh toán trong kỳ</span>
+                      </div>
+                      <div className="text-right">
+                        <span className="font-mono text-xs sm:text-sm font-black text-emerald-700 block">
+                          +{financials.totalRevenue.toLocaleString()}đ
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setKpiDetailModal('revenue')}
+                          className="text-[10px] font-bold text-orange-600 hover:underline cursor-pointer"
+                        >
+                          Xem đơn thu ➔
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="p-3 sm:p-3.5 flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs sm:text-sm font-bold text-gray-900 block">2. Chia chủ ký gửi / thuê ngoài</span>
+                        <span className="text-[11px] text-gray-500">Phần doanh thu trả lại cho chủ máy</span>
+                      </div>
+                      <div className="text-right">
+                        <span className="font-mono text-xs sm:text-sm font-black text-purple-700 block">
+                          -{financials.totalOwnerPayout.toLocaleString()}đ
+                        </span>
+                        {financials.totalOwnerPayout > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setKpiDetailModal(null);
+                              setDashboardViewMode('consignment');
+                            }}
+                            className="text-[10px] font-bold text-purple-600 hover:underline cursor-pointer"
+                          >
+                            Mở Đối Soát ➔
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="p-3 sm:p-3.5 flex items-center justify-between gap-2 bg-orange-50/40">
+                      <div>
+                        <span className="text-xs sm:text-sm font-black text-gray-900 block">= Doanh thu tiệm nhận</span>
+                        <span className="text-[11px] text-gray-500">Tổng thu khách trừ phần chia chủ</span>
+                      </div>
+                      <span className="font-mono text-xs sm:text-base font-black text-gray-900">
+                        {financials.shopNetRevenue.toLocaleString()}đ
+                      </span>
+                    </div>
+
+                    <div className="p-3 sm:p-3.5 flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs sm:text-sm font-bold text-gray-900 block">3. Tổng chi phí kho</span>
+                        <span className="text-[11px] text-gray-500">Bảo dưỡng, nhập máy & chi phí vận hành ({filteredExpenses.length} khoản)</span>
+                      </div>
+                      <div className="text-right">
+                        <span className="font-mono text-xs sm:text-sm font-black text-rose-700 block">
+                          -{financials.totalExpenses.toLocaleString()}đ
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setKpiDetailModal('expenses')}
+                          className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
+                        >
+                          Xem chi phí ➔
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className={`p-3.5 sm:p-4 flex items-center justify-between gap-2 ${
+                      financials.netProfit >= 0 ? 'bg-indigo-50/70' : 'bg-red-50/80'
+                    }`}>
+                      <div>
+                        <span className="text-xs sm:text-base font-black text-gray-900 block">= LỢI NHUẬN THUẦN</span>
+                        <span className="text-[11px] text-gray-600">Doanh thu tiệm nhận trừ tổng chi phí kho</span>
+                      </div>
+                      <span className={`font-mono text-sm sm:text-lg font-black ${
+                        financials.netProfit >= 0 ? 'text-indigo-700' : 'text-red-700'
+                      }`}>
+                        {financials.netProfit.toLocaleString()}đ
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="px-4 sm:px-6 py-3 pb-3.5 sm:py-3.5 border-t border-gray-200 bg-gray-50 flex items-center justify-between shrink-0">
+              <span className="text-[10.5px] sm:text-xs text-gray-600 font-medium truncate mr-2">
+                {kpiDetailModal === 'revenue' && (
+                  <>Tiệm thực nhận: <b className="text-emerald-700">{financials.shopNetRevenue.toLocaleString()}đ</b></>
+                )}
+                {kpiDetailModal === 'expenses' && (
+                  <>Tổng chi ({filteredExpenses.length} khoản): <b className="text-rose-700">{financials.totalExpenses.toLocaleString()}đ</b></>
+                )}
+                {kpiDetailModal === 'profit' && (
+                  <>Lợi nhuận thuần: <b className={financials.netProfit >= 0 ? 'text-indigo-700' : 'text-red-700'}>{financials.netProfit.toLocaleString()}đ</b></>
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={() => setKpiDetailModal(null)}
+                className="px-5 py-2 bg-gray-900 hover:bg-gray-800 text-white font-black text-xs rounded-xl transition cursor-pointer shadow-xs shrink-0"
+              >
+                Đóng
+              </button>
+            </div>
           </div>
         </div>,
         document.body

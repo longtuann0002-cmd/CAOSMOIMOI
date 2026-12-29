@@ -1432,11 +1432,11 @@ export default function EquipmentTracker({
                         <label className="block text-[11px] font-bold text-violet-900 mb-1">
                           Hình thức ăn chia
                         </label>
-                        <div className="grid grid-cols-2 gap-1.5 bg-white p-1 rounded-lg border border-violet-200">
+                        <div className="grid grid-cols-2 gap-1 bg-white p-1 rounded-lg border border-violet-200 h-[38px]">
                           <button
                             type="button"
                             onClick={() => setFormState(prev => ({ ...prev, ownerShareType: 'Percent' }))}
-                            className={`py-1.5 px-2 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                            className={`h-full px-2 rounded-md text-[11px] font-bold transition cursor-pointer whitespace-nowrap flex items-center justify-center ${
                               formState.ownerShareType === 'Percent'
                                 ? 'bg-violet-600 text-white shadow-3xs'
                                 : 'text-gray-600 hover:bg-violet-50'
@@ -1447,13 +1447,13 @@ export default function EquipmentTracker({
                           <button
                             type="button"
                             onClick={() => setFormState(prev => ({ ...prev, ownerShareType: 'Fixed' }))}
-                            className={`py-1.5 px-2 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                            className={`h-full px-2 rounded-md text-[11px] font-bold transition cursor-pointer whitespace-nowrap flex items-center justify-center ${
                               formState.ownerShareType === 'Fixed'
                                 ? 'bg-violet-600 text-white shadow-3xs'
                                 : 'text-gray-600 hover:bg-violet-50'
                             }`}
                           >
-                            Cố định (0 tính ngày)
+                            Cố định / đơn
                           </button>
                         </div>
                       </div>
@@ -1467,7 +1467,7 @@ export default function EquipmentTracker({
                             value={formState.ownerFixedAmount || 0}
                             onChange={v => setFormState(prev => ({ ...prev, ownerFixedAmount: v }))}
                             placeholder="VD: 150.000"
-                            className="border border-violet-200 rounded-lg p-2 text-xs font-bold bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none text-gray-800"
+                            className="h-[38px] border border-violet-200 rounded-lg px-2.5 text-xs font-bold bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none text-gray-800"
                           />
                         </div>
                       ) : (
@@ -1485,7 +1485,7 @@ export default function EquipmentTracker({
                                 const val = Math.min(100, Math.max(0, Number(e.target.value) || 0));
                                 setFormState(prev => ({ ...prev, ownerSharePercent: val }));
                               }}
-                              className="w-full border border-violet-200 rounded-lg p-2 pr-7 text-xs font-bold font-mono bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none"
+                              className="w-full h-[38px] border border-violet-200 rounded-lg px-2.5 pr-7 text-xs font-bold font-mono bg-white focus:ring-2 focus:ring-violet-500 focus:outline-none"
                             />
                             <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-violet-700">%</span>
                           </div>
